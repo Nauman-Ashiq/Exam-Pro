@@ -1,17 +1,36 @@
-
+using System.Threading.RateLimiting;
 using ExamPro.Api.Data;
+using ExamPro.Api.Services;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
+builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
+builder.Services.AddHttpContextAccessor();
+
+var connectionString = builder.Configuration.GetConnectionString("ExamPro")
+    ?? throw new InvalidOperationException("Connection string 'ExamPro' is missing from appsettings.json.");
 
 builder.Services.AddDbContext<ExamDbContext>(options =>
-    options.UseSqlServer(
-        builder.Configuration.GetConnectionString("ExamPro")
-    ));
+    options.UseSqlServer(connectionString));
+
+builder.Services.AddScoped<AuditService>();
+builder.Services.AddHostedService<ExpiredSessionFinalizer>();
+
+// Basic brute-force protection for sign-in and student lookup (per client IP).
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+    options.AddPolicy("public", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
+});
 
 builder.Services.AddCors(options =>
     options.AddPolicy("LabClients", policy =>
@@ -21,34 +40,35 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-try
+using (var scope = app.Services.CreateScope())
 {
-    using var scope = app.Services.CreateScope();
-
-    var db = scope.ServiceProvider.GetRequiredService<ExamDbContext>();
-
-    Console.WriteLine("Checking database connection...");
-
-    var created = await db.Database.EnsureCreatedAsync();
-
-    Console.WriteLine(created
-        ? "ExamPro database created successfully."
-        : "Database already exists.");
-
-    Console.WriteLine("Database connection successful.");
-}
-catch (Exception ex)
-{
-    Console.WriteLine("DATABASE ERROR:");
-    Console.WriteLine(ex.ToString());
-
-    throw;
+    var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Database");
+    try
+    {
+        var db = scope.ServiceProvider.GetRequiredService<ExamDbContext>();
+        logger.LogInformation("Checking database connection...");
+        await DatabaseInitializer.InitializeAsync(db, logger);
+        logger.LogInformation("Database connection successful.");
+    }
+    catch (Exception ex)
+    {
+        logger.LogCritical(ex, "DATABASE ERROR: the API cannot start until the database is reachable and up to date.");
+        throw;
+    }
 }
 
-app.UseSwagger();
-app.UseSwaggerUI();
+// Errors never leak stack traces to clients; they are logged on the server.
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+
+if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 app.UseCors("LabClients");
+app.UseRateLimiter();
 
 app.MapControllers();
 

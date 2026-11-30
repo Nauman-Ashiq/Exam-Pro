@@ -59,6 +59,7 @@ public static class SessionStatus
     public const string InProgress = "InProgress";
     public const string Submitted = "Submitted";
     public const string AutoSubmitted = "AutoSubmitted"; // graded by the server after time ran out
+    public const string Voided = "Voided"; // cancelled by an administrator; the student may sit the exam again
 
     public static bool IsFinished(string status) => status is Submitted or AutoSubmitted;
 }
