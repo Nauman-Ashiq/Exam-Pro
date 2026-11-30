@@ -265,8 +265,10 @@ public class DashboardForm : Form
             btnStartExam.Enabled = false;
             btnStartExam.Text = "Starting Examination...";
 
+            // No silent retry on another endpoint: a retry could create a second
+            // session, and it hid the real error (e.g. "Not enough active questions").
             var result = await ApiClient.Post<ExamStartResponse>(
-                "api/exams/start",
+                "api/sessions/start",
                 new
                 {
                     examId = selectedExam.Id,
@@ -275,6 +277,9 @@ public class DashboardForm : Form
 
             if (result == null)
                 throw new Exception("No exam response received.");
+
+            if (result.Questions == null || result.Questions.Count == 0)
+                throw new Exception("The server returned an exam with no questions.");
 
             using ExamForm examForm = new ExamForm(
                 result.SessionId,

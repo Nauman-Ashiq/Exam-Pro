@@ -29,8 +29,9 @@ public class StudentsController(ExamDbContext db) : ControllerBase
         {
             FullName = request.FullName.Trim(),
             RollNumber = request.RollNumber.Trim(),
-            Department = request.Department.Trim(),
-            Semester = request.Semester.Trim()
+            // Optional fields: a missing value in the JSON arrives as null.
+            Department = request.Department?.Trim() ?? "",
+            Semester = request.Semester?.Trim() ?? ""
         };
         db.Students.Add(student);
         await db.SaveChangesAsync();

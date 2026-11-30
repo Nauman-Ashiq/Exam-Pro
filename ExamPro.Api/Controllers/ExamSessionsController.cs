@@ -71,7 +71,22 @@ public class ExamSessionsController(ExamDbContext db) : ControllerBase
             answer.SavedAtUtc = DateTime.UtcNow;
         }
 
-        await db.SaveChangesAsync();
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException) when (answer is null)
+        {
+            // Another request inserted this answer at the same moment (unique index on
+            // session + question). Update that row instead of failing with a 500.
+            db.ChangeTracker.Clear();
+            var existing = await db.StudentAnswers.FirstAsync(a =>
+                a.ExamSessionId == request.SessionId && a.QuestionId == request.QuestionId);
+            existing.SelectedOption = option;
+            existing.SavedAtUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
         return Ok(new { saved = true });
     }
 

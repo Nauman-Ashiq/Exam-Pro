@@ -48,17 +48,35 @@ public class QuestionsController(ExamDbContext db) : ControllerBase
             );
         }
 
+        if (string.IsNullOrWhiteSpace(request.OptionA) ||
+            string.IsNullOrWhiteSpace(request.OptionB) ||
+            string.IsNullOrWhiteSpace(request.OptionC) ||
+            string.IsNullOrWhiteSpace(request.OptionD))
+        {
+            return BadRequest("All four options (A, B, C, D) are required.");
+        }
+
+        // Use the requested difficulty (previously always saved as "Basic"),
+        // normalised to the canonical spelling.
+        var difficulty = new[] { "Basic", "Intermediate", "Advanced" }
+            .FirstOrDefault(d => d.Equals(
+                (request.Difficulty ?? "Basic").Trim(),
+                StringComparison.OrdinalIgnoreCase));
+
+        if (difficulty is null)
+            return BadRequest("Difficulty must be Basic, Intermediate, or Advanced.");
+
         var question = new Question
         {
             Text = request.Text.Trim(),
-            OptionA = request.OptionA,
-            OptionB = request.OptionB,
-            OptionC = request.OptionC,
-            OptionD = request.OptionD,
+            OptionA = request.OptionA.Trim(),
+            OptionB = request.OptionB.Trim(),
+            OptionC = request.OptionC.Trim(),
+            OptionD = request.OptionD.Trim(),
             CorrectOption = correct,
-            Subject = request.Subject ?? "",
-            Topic = request.Topic ?? "",
-            Difficulty = "Basic"
+            Subject = request.Subject?.Trim() ?? "",
+            Topic = request.Topic?.Trim() ?? "",
+            Difficulty = difficulty
         };
 
         db.Questions.Add(question);
