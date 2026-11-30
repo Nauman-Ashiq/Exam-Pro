@@ -79,6 +79,12 @@ public class McqProgressTracker : Control
 
     private bool isGridMode = false;
 
+    // Shared fonts: created once instead of on every paint (each paint used to allocate one per box).
+    private static readonly Font SummaryFont = new("Segoe UI", 9.5f, FontStyle.Bold);
+    private static readonly Font LegendFont = new("Segoe UI", 9.5f, FontStyle.Regular);
+    private static readonly Font NumberFontLarge = new("Segoe UI", 11f, FontStyle.Bold);
+    private static readonly Font NumberFontSmall = new("Segoe UI", 9.5f, FontStyle.Bold);
+
     // Color palette matching requirements
     public static readonly Color ColorAnswered = Color.FromArgb(34, 160, 80);        // Vibrant Green
     public static readonly Color ColorAnsweredBorder = Color.FromArgb(24, 130, 60);
@@ -456,7 +462,7 @@ public class McqProgressTracker : Control
         string unansweredText = $"Unanswered: {unansweredCount}";
         string currentText = $"Current Question: {currentDisplayNum} / {totalQuestions}";
 
-        using var font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+        var font = SummaryFont;
 
         // Calculate card widths
         SizeF sizeA = g.MeasureString(answeredText, font);
@@ -580,7 +586,7 @@ public class McqProgressTracker : Control
         }
 
         // Number Text
-        using (var font = new Font("Segoe UI", bounds.Width > 40 ? 11f : 9.5f, FontStyle.Bold))
+        var font = bounds.Width > 40 ? NumberFontLarge : NumberFontSmall;
         using (var textBrush = new SolidBrush(textColor))
         using (var sf = new StringFormat
         {
@@ -616,7 +622,7 @@ public class McqProgressTracker : Control
             (ColorLocked, "Locked")
         };
 
-        using var font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+        var font = LegendFont;
         using var textBrush = new SolidBrush(Color.FromArgb(55, 65, 81));
         using var sepBrush = new SolidBrush(Color.FromArgb(200, 205, 215));
 
