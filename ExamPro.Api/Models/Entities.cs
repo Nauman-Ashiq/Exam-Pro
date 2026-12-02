@@ -14,7 +14,6 @@ public class Student
 public class Question
 {
     public int Id { get; set; }
-
     public string Text { get; set; } = "";
 
     public string OptionA { get; set; } = "";
@@ -27,8 +26,6 @@ public class Question
 
     public string Subject { get; set; } = "";
     public string Topic { get; set; } = "";
-
-    // Basic, Intermediate, Advanced
     public string Difficulty { get; set; } = "Basic";
 
     public bool IsActive { get; set; } = true;
@@ -38,11 +35,29 @@ public class Exam
 {
     public int Id { get; set; }
     public string Title { get; set; } = "";
+    public string Subject { get; set; } = "";
+
     public int QuestionCount { get; set; } = 20;
     public int DurationMinutes { get; set; } = 30;
+
     public decimal MarksPerQuestion { get; set; } = 1;
+    public decimal PassingPercentage { get; set; } = 50;
+
     public bool IsPublished { get; set; }
+    public string AccessCode { get; set; } = "";
+
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public static class SessionStatus
+{
+    public const string InProgress = "InProgress";
+    public const string Submitted = "Submitted";
+    public const string AutoSubmitted = "AutoSubmitted";
+    public const string Voided = "Voided";
+
+    public static bool IsFinished(string status) =>
+        status is Submitted or AutoSubmitted;
 }
 
 public class ExamSession
@@ -50,11 +65,18 @@ public class ExamSession
     public int Id { get; set; }
     public int ExamId { get; set; }
     public int StudentId { get; set; }
+
     public DateTime StartedAtUtc { get; set; } = DateTime.UtcNow;
     public DateTime EndsAtUtc { get; set; }
+
     public DateTime? SubmittedAtUtc { get; set; }
+
     public decimal? Score { get; set; }
-    public string Status { get; set; } = "InProgress";
+    public int? CorrectAnswers { get; set; }
+    public int? TotalQuestions { get; set; }
+
+    public string Status { get; set; } = SessionStatus.InProgress;
+    public string AccessToken { get; set; } = "";
 }
 
 public class ExamSessionQuestion
@@ -70,6 +92,53 @@ public class StudentAnswer
     public int Id { get; set; }
     public int ExamSessionId { get; set; }
     public int QuestionId { get; set; }
+
     public string SelectedOption { get; set; } = "";
     public DateTime SavedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public class Admin
+{
+    public int Id { get; set; }
+
+    public string Username { get; set; } = "";
+
+    // PBKDF2-SHA256, format v1$iterations$saltBase64$hashBase64 (see PasswordHasher).
+    // The salt is embedded in this string.
+    public string PasswordHash { get; set; } = "";
+
+    // Legacy column kept for compatibility with older ExamPro databases that stored a separate salt.
+    // It is NOT used by PasswordHasher and is always null for hashes written by this version.
+    public string? PasswordSalt { get; set; }
+
+    public string FullName { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string Role { get; set; } = "Administrator";
+
+    public bool IsActive { get; set; } = true;
+
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? LastLoginAtUtc { get; set; }
+}
+
+public class AdminToken
+{
+    public int Id { get; set; }
+    public int AdminId { get; set; }
+
+    public string Token { get; set; } = "";
+
+    public DateTime ExpiresAtUtc { get; set; }
+}
+
+public class AuditLog
+{
+    public long Id { get; set; }
+
+    public DateTime AtUtc { get; set; } = DateTime.UtcNow;
+
+    public string Actor { get; set; } = "";
+    public string Action { get; set; } = "";
+    public string Details { get; set; } = "";
+    public string IpAddress { get; set; } = "";
 }

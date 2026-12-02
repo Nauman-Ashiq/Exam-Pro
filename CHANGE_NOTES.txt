@@ -1,0 +1,14 @@
+ExamPro update
+
+1. Progress tracker animation
+- Timer interval changed from 25ms to 16ms (approximate 60Hz target).
+- Color transition progress uses smoother smoothstep interpolation.
+- Scale pulse and hover transitions have adjusted step increments.
+
+2. Unified entry point
+- Removed the separate admin-console link from the student login screen.
+- Users first enter an identifier in the student roll-number field and press Continue.
+- If the student lookup returns 404, the administrator login dialog is opened automatically.
+- Administrator credentials are still validated by the server; no admin access is granted by the fallback itself.
+
+Build note: This is a Windows-targeted WinForms project. It was modified in this environment, but .NET SDK was not installed here, so compilation/runtime verification could not be performed.
