@@ -53,17 +53,20 @@ public sealed class AdminShellForm : Form
     private readonly Dictionary<SidebarButton, AdminPage> pages = new();
     private AdminPage? currentPage;
     private bool signingOut;
+    private readonly ContentTransition pageTransition;
 
     public AdminShellForm(AdminLoginResult session)
     {
         this.session = session;
         Theme.ApplyWindowDefaults(this);
-        Text = "ExamPro - Administration";
+        Text = $"{Brand.AppName} - Administration";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = Theme.S(new Size(1100, 680));
         Size = Theme.S(new Size(1320, 820));
         WindowState = FormWindowState.Maximized;
         KeyPreview = true;
+        DoubleBuffered = true;
+        WindowFader.FadeInOnShow(this, 220);
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Theme.S(244)));
@@ -91,6 +94,7 @@ public sealed class AdminShellForm : Form
 
         contentHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = Theme.S(32, 8, 32, 24), BackColor = Theme.Background };
         main.Controls.Add(contentHost, 0, 1);
+        pageTransition = new ContentTransition(contentHost);
 
         var status = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0), Padding = Theme.S(16, 0, 16, 0), BackColor = Theme.Surface };
         status.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -168,15 +172,25 @@ public sealed class AdminShellForm : Form
         }
         nav.Controls.Add(section);
 
-        var brand = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Theme.S(64), BackColor = Theme.Sidebar, Padding = Theme.S(22, 0, 0, 0), WrapContents = false };
-        brand.Controls.Add(new LogoMark(34) { Margin = new Padding(0, 0, Theme.S(10), 0) });
+        var brand = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Theme.S(68), BackColor = Theme.Sidebar, Padding = Theme.S(20, 0, 0, 0), WrapContents = false };
+        brand.Controls.Add(new LogoMark(42) { Margin = new Padding(0, 0, Theme.S(10), 0) });
         var brandText = UiFactory.Stack();
-        brandText.AddRow(new Label { Text = "ExamPro", Font = Theme.H3, ForeColor = Color.White, AutoSize = true, Margin = new Padding(0) });
+        brandText.AddRow(new Label { Text = Brand.AppName, Font = Theme.H3, ForeColor = Color.White, AutoSize = true, Margin = new Padding(0) });
         brandText.AddRow(new Label { Text = "Admin console", Font = Theme.Small, ForeColor = Theme.SidebarMuted, AutoSize = true, Margin = new Padding(0) });
+        brandText.Margin = new Padding(0, Theme.S(3), 0, 0);
         brand.Controls.Add(brandText);
+
+        // Institution row, just above the signed-in user.
+        var university = new TableLayoutPanel { Dock = DockStyle.Bottom, ColumnCount = 2, RowCount = 1, AutoSize = true, BackColor = Theme.Sidebar, Padding = Theme.S(20, 10, 12, 12) };
+        university.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        university.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        university.Controls.Add(new UniversityMark(34) { Margin = new Padding(0, 0, Theme.S(10), 0) }, 0, 0);
+        var universityName = new Label { Text = Brand.UniversityName, Font = Theme.Small, ForeColor = Theme.SidebarText, AutoSize = true, MaximumSize = new Size(Theme.S(160), 0), Anchor = AnchorStyles.Left, Margin = new Padding(0), UseMnemonic = false };
+        university.Controls.Add(universityName, 1, 0);
 
         sidebar.Controls.Add(nav);
         sidebar.Controls.Add(brand);
+        sidebar.Controls.Add(university);
         sidebar.Controls.Add(divider);
         sidebar.Controls.Add(user);
         return sidebar;
@@ -193,6 +207,19 @@ public sealed class AdminShellForm : Form
     }
 
     private void Navigate(SidebarButton button)
+    {
+        int from = currentPage == null ? -1 : navigation.FindIndex(n => pages.TryGetValue(n.Button, out var p) && p == currentPage);
+        int to = navigation.FindIndex(n => n.Button == button);
+        if (from == to)
+        {
+            NavigateCore(button);
+            return;
+        }
+        // Pages rise into place: down the menu moves content up, up the menu moves it down.
+        pageTransition.Run(() => NavigateCore(button), null, to > from ? 1 : -1, TransitionAxis.Vertical, 18, 230);
+    }
+
+    private void NavigateCore(SidebarButton button)
     {
         foreach (var (b, _) in navigation) b.Active = b == button;
 

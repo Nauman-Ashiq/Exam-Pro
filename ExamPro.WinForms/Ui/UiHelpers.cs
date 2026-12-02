@@ -96,13 +96,13 @@ public static class UiFactory
 /// <summary>Consistent message boxes (always owned by the calling window).</summary>
 public static class Dialogs
 {
-    public static void Info(IWin32Window? owner, string message, string title = "ExamPro") =>
+    public static void Info(IWin32Window? owner, string message, string title = Brand.AppName) =>
         MessageBox.Show(owner, message, title, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
     public static void Error(IWin32Window? owner, string message, string title = "Something went wrong") =>
         MessageBox.Show(owner, message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
 
-    public static void Warning(IWin32Window? owner, string message, string title = "ExamPro") =>
+    public static void Warning(IWin32Window? owner, string message, string title = Brand.AppName) =>
         MessageBox.Show(owner, message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
     public static bool Confirm(IWin32Window? owner, string message, string title = "Please confirm", bool warning = false) =>
@@ -111,7 +111,7 @@ public static class Dialogs
             MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 }
 
-/// <summary>Applies the ExamPro table style to a DataGridView.</summary>
+/// <summary>Applies the ExamCore table style to a DataGridView.</summary>
 public static class GridStyler
 {
     public static DataGridView Create()

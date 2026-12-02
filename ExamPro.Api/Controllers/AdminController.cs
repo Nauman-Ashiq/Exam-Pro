@@ -33,7 +33,12 @@ public class AdminController(ExamDbContext db, AuditService audit) : ApiControll
         if (await db.Admins.AnyAsync())
             return Fail(409, "An administrator account already exists. Please sign in.");
 
-        var admin = new Admin { Username = Clean(request.Username), PasswordHash = PasswordHasher.Hash(request.Password) };
+        var admin = new Admin
+        {
+            Username = Clean(request.Username),
+            FullName = Clean(request.Username),
+            PasswordHash = PasswordHasher.Hash(request.Password)
+        };
         db.Admins.Add(admin);
         audit.Record("Admin.Setup", $"First administrator '{admin.Username}' created", admin.Username);
         await db.SaveChangesAsync();
@@ -60,7 +65,7 @@ public class AdminController(ExamDbContext db, AuditService audit) : ApiControll
 
         // Housekeeping: drop expired tokens.
         var now = DateTime.UtcNow;
-        db.AdminTokens.RemoveRange(db.AdminTokens.Where(t => t.ExpiresAtUtc < now));
+        await db.AdminTokens.Where(t => t.ExpiresAtUtc < now).ExecuteDeleteAsync();
 
         return Ok(await IssueTokenAsync(admin));
     }
@@ -68,12 +73,16 @@ public class AdminController(ExamDbContext db, AuditService audit) : ApiControll
     [HttpPost("logout"), AdminOnly]
     public async Task<IActionResult> Logout()
     {
-        var hash = TokenHelper.HashToken(Request.Headers.Authorization.ToString()["Bearer ".Length..].Trim());
-        db.AdminTokens.RemoveRange(db.AdminTokens.Where(t => t.Token == hash));
+        var hash = TokenHelper.HashToken(CurrentBearerToken());
+        await db.AdminTokens.Where(t => t.Token == hash).ExecuteDeleteAsync();
         audit.Record("Admin.Logout", "Signed out");
         await db.SaveChangesAsync();
         return NoContent();
     }
+
+    // Only called from [AdminOnly] actions, where the filter has already checked the header format.
+    private string CurrentBearerToken() =>
+        Request.Headers.Authorization.ToString()["Bearer ".Length..].Trim();
 
     [HttpPost("password"), AdminOnly]
     public async Task<IActionResult> ChangePassword(ChangePasswordRequest request)
@@ -89,7 +98,15 @@ public class AdminController(ExamDbContext db, AuditService audit) : ApiControll
         if (error != null) return Fail(400, error);
 
         admin.PasswordHash = PasswordHasher.Hash(request.NewPassword);
-        audit.Record("Admin.ChangePassword", "Password changed");
+        admin.PasswordSalt = null; // legacy column; the salt is embedded in PasswordHash
+
+        // Sign out every other session of this administrator; the current one stays valid.
+        var currentHash = TokenHelper.HashToken(CurrentBearerToken());
+        var revoked = await db.AdminTokens
+            .Where(t => t.AdminId == admin.Id && t.Token != currentHash)
+            .ExecuteDeleteAsync();
+
+        audit.Record("Admin.ChangePassword", $"Password changed; {revoked} other session(s) signed out");
         await db.SaveChangesAsync();
         return NoContent();
     }
@@ -110,7 +127,7 @@ public class AdminController(ExamDbContext db, AuditService audit) : ApiControll
         if (await db.Admins.AnyAsync(a => a.Username == username))
             return Fail(409, "This username is already taken.");
 
-        var admin = new Admin { Username = username, PasswordHash = PasswordHasher.Hash(request.Password) };
+        var admin = new Admin { Username = username, FullName = username, PasswordHash = PasswordHasher.Hash(request.Password) };
         db.Admins.Add(admin);
         audit.Record("Admin.Create", $"Administrator '{username}' created");
         await db.SaveChangesAsync();

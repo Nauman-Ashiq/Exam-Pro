@@ -26,11 +26,16 @@ internal static class Program
             return RunVerificationTests(args.Skip(1).ToArray());
         }
 
+        if (args.Length > 0 && args[0] == "--ui-test")
+        {
+            return UiAnimationTest.Run(args.Skip(1).ToArray());
+        }
+
         ApplicationConfiguration.Initialize();
         Theme.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) =>
-            Dialogs.Error(null, "An unexpected error occurred:\n\n" + e.Exception.Message, "ExamPro");
+            Dialogs.Error(null, "An unexpected error occurred:\n\n" + e.Exception.Message, Brand.AppName);
 
         if (args.Contains("--admin", StringComparer.OrdinalIgnoreCase))
         {

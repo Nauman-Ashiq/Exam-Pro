@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -51,8 +51,37 @@ public class ThemedButton : Button
         return new Size(Math.Max(MinimumSize.Width, text.Width + icon + Theme.S(36)), Theme.S(Theme.ControlHeight));
     }
 
-    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { hover = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
+    private float hoverT;
+    private Tween? hoverTween;
+    private bool busy;
+    private float spinPhase;
+    private Tween? spinTween;
+
+    /// <summary>Shows a small spinner in place of the icon while an operation runs.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Busy
+    {
+        get => busy;
+        set
+        {
+            if (busy == value) return;
+            busy = value;
+            spinTween?.Cancel();
+            spinTween = busy ? Animator.Loop(900, p => { spinPhase = p; Invalidate(); }, this) : null;
+            Invalidate();
+        }
+    }
+
+    private void AnimateHover(bool on)
+    {
+        hover = on;
+        hoverTween?.Cancel();
+        float start = hoverT, end = on ? 1f : 0f;
+        hoverTween = Animator.Animate(on ? 110 : 160, v => { hoverT = start + (end - start) * v; Invalidate(); }, null, Easing.OutCubic, this);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { AnimateHover(true); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { pressed = false; AnimateHover(false); base.OnMouseLeave(e); }
     protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { pressed = true; Invalidate(); } base.OnMouseDown(e); }
     protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
     protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
@@ -81,10 +110,19 @@ public class ThemedButton : Button
         }
 
         var content = TextRenderer.MeasureText(Text, Font);
-        int iconWidth = string.IsNullOrEmpty(IconGlyph) ? 0 : Theme.S(22);
+        int iconWidth = string.IsNullOrEmpty(IconGlyph) && !busy ? 0 : Theme.S(22);
         int x = (Width - content.Width - iconWidth) / 2;
 
-        if (iconWidth > 0)
+        if (busy)
+        {
+            float size = Theme.S(14f);
+            var arc = new RectangleF(x + Theme.S(1f), (Height - size) / 2f, size, size);
+            using var track = new Pen(Color.FromArgb(60, fore), Theme.S(2f));
+            using var spin = new Pen(fore, Theme.S(2f)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawEllipse(track, arc);
+            g.DrawArc(spin, arc, spinPhase * 360f, 100f);
+        }
+        else if (iconWidth > 0)
         {
             var iconRect = new Rectangle(x, 0, iconWidth, Height);
             TextRenderer.DrawText(g, IconGlyph, Icons.Font, iconRect, fore,
@@ -105,13 +143,15 @@ public class ThemedButton : Button
                 : (Theme.Border, Color.Transparent, Theme.TextMuted);
         }
 
+        // Hover colours fade in and out; the pressed colour is immediate so clicks feel instant.
+        Color H(Color normal, Color hovered) => Theme.Blend(normal, hovered, hoverT);
         return variant switch
         {
-            ButtonVariant.Primary => (pressed ? Theme.PrimaryPressed : hover ? Theme.PrimaryHover : Theme.Primary, Color.Transparent, Theme.TextOnPrimary),
-            ButtonVariant.Success => (pressed ? Theme.Blend(Theme.SuccessHover, Color.Black, 0.1f) : hover ? Theme.SuccessHover : Theme.Success, Color.Transparent, Color.White),
-            ButtonVariant.Danger => (pressed ? Theme.Blend(Theme.DangerHover, Color.Black, 0.1f) : hover ? Theme.DangerHover : Theme.Danger, Color.Transparent, Color.White),
-            ButtonVariant.Ghost => (pressed ? Theme.Border : hover ? Theme.PrimarySoft : Color.Transparent, Color.Transparent, Theme.Primary),
-            _ => (pressed ? Theme.Border : hover ? Theme.SurfaceAlt : Theme.Surface, hover ? Theme.PrimarySoftBorder : Theme.BorderStrong, Theme.Text),
+            ButtonVariant.Primary => (pressed ? Theme.PrimaryPressed : H(Theme.Primary, Theme.PrimaryHover), Color.Transparent, Theme.TextOnPrimary),
+            ButtonVariant.Success => (pressed ? Theme.Blend(Theme.SuccessHover, Color.Black, 0.1f) : H(Theme.Success, Theme.SuccessHover), Color.Transparent, Color.White),
+            ButtonVariant.Danger => (pressed ? Theme.Blend(Theme.DangerHover, Color.Black, 0.1f) : H(Theme.Danger, Theme.DangerHover), Color.Transparent, Color.White),
+            ButtonVariant.Ghost => (pressed ? Theme.Border : H(Color.FromArgb(0, Theme.PrimarySoft), Theme.PrimarySoft), Color.Transparent, Theme.Primary),
+            _ => (pressed ? Theme.Border : H(Theme.Surface, Theme.SurfaceAlt), H(Theme.BorderStrong, Theme.PrimarySoftBorder), Theme.Text),
         };
     }
 }
@@ -146,6 +186,8 @@ public static class Icons
     public const string Undo = "";
     public const string Search = "";
     public const string Contact = "";
+
+    public const string Flag = "";
 
     private static Font CreateFont(float size)
     {
@@ -434,12 +476,22 @@ public class StatusBanner : Control
         Margin = new Padding(0, 0, 0, Theme.S(Theme.Space3));
     }
 
+    private float appear = 1f;
+    private Tween? appearTween;
+
     public void Show(string message, BannerKind kind)
     {
+        bool changed = message != Text || kind != this.kind || !Visible;
         this.kind = kind;
         Text = message;
         Visible = !string.IsNullOrWhiteSpace(message);
         Height = GetPreferredSize(new Size(Width, 0)).Height;
+        if (Visible && changed)
+        {
+            // New notification: fade the colours in from the background.
+            appearTween?.Cancel();
+            appearTween = Animator.Animate(240, v => { appear = v; Invalidate(); }, null, Easing.OutCubic, this);
+        }
         Invalidate();
     }
 
@@ -465,7 +517,8 @@ public class StatusBanner : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Theme.EffectiveBackColor(Parent, Theme.Surface));
+        var back = Theme.EffectiveBackColor(Parent, Theme.Surface);
+        g.Clear(back);
 
         var (soft, strong) = kind switch
         {
@@ -474,6 +527,8 @@ public class StatusBanner : Control
             BannerKind.Error => (Theme.DangerSoft, Theme.Danger),
             _ => (Theme.InfoSoft, Theme.Primary)
         };
+        soft = Theme.Blend(back, soft, appear);
+        strong = Theme.Blend(back, strong, appear);
 
         var rect = new RectangleF(0, 0, Width - 1, Height - 1);
         using (var path = Theme.RoundedRect(rect, Theme.S(6f)))
@@ -557,10 +612,28 @@ public class StatCard : Control
     }
 }
 
-/// <summary>Answer option rendered as a selectable card with a letter badge. Still a RadioButton.</summary>
+/// <summary>Panel with double-buffered painting to reduce flicker during layout and transitions.</summary>
+public class SmoothPanel : Panel
+{
+    public SmoothPanel()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        DoubleBuffered = true;
+        UpdateStyles();
+    }
+}
+
+/// <summary>
+/// Answer option rendered as a selectable card with a letter badge. Still a RadioButton, so the
+/// selected answer is the real Checked state; the animation only affects how it is drawn.
+/// </summary>
 public class OptionCard : RadioButton
 {
-    private bool hover;
+    private float hoverT;
+    private float selectT;
+    private Tween? hoverTween;
+    private Tween? selectTween;
 
     public OptionCard(string letter)
     {
@@ -577,7 +650,7 @@ public class OptionCard : RadioButton
     public string Letter { get; }
 
     private int TextLeft => Theme.S(16) + Theme.S(34) + Theme.S(14);
-    private int TextRightPad => Theme.S(18);
+    private int TextRightPad => Theme.S(52); // room for the selected check mark
 
     public int GetHeightForWidth(int width)
     {
@@ -587,10 +660,33 @@ public class OptionCard : RadioButton
         return Math.Max(Theme.S(58), textHeight + Theme.S(30));
     }
 
-    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnCheckedChanged(EventArgs e) { Invalidate(); base.OnCheckedChanged(e); }
+    protected override void OnMouseEnter(EventArgs e) { AnimateHover(1f); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { AnimateHover(0f); base.OnMouseLeave(e); }
+    protected override void OnCheckedChanged(EventArgs e) { AnimateSelection(); base.OnCheckedChanged(e); }
     protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Cursors.Hand : Cursors.Default; Invalidate(); base.OnEnabledChanged(e); }
+
+    /// <summary>Jumps to the final look for the current state (used when a different question is loaded).</summary>
+    public void CompleteAnimation()
+    {
+        selectTween?.Cancel();
+        selectT = Checked ? 1f : 0f;
+        Invalidate();
+    }
+
+    private void AnimateHover(float target)
+    {
+        hoverTween?.Cancel();
+        float start = hoverT;
+        hoverTween = Animator.Animate(target > start ? 110 : 170, v => { hoverT = start + (target - start) * v; Invalidate(); }, null, Easing.OutCubic, this);
+    }
+
+    private void AnimateSelection()
+    {
+        selectTween?.Cancel();
+        float start = selectT, target = Checked ? 1f : 0f;
+        // Selecting is quick and confident; the old selection lets go slightly faster.
+        selectTween = Animator.Animate(Checked ? 200 : 150, v => { selectT = start + (target - start) * v; Invalidate(); }, null, Easing.OutCubic, this);
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -598,10 +694,11 @@ public class OptionCard : RadioButton
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Theme.EffectiveBackColor(Parent, Theme.Surface));
 
-        bool active = Enabled && hover;
-        Color fill = !Enabled ? Theme.SurfaceAlt : Checked ? Theme.PrimarySoft : active ? Theme.SurfaceAlt : Theme.Surface;
-        Color border = Checked ? Theme.Primary : active ? Theme.PrimarySoftBorder : Theme.Border;
-        float borderWidth = Checked ? 2f : 1f;
+        float h = Enabled ? hoverT : 0f;
+        float s = selectT;
+        Color fill = Theme.Blend(Enabled ? Theme.Blend(Theme.Surface, Theme.SurfaceAlt, h) : Theme.SurfaceAlt, Theme.PrimarySoft, s);
+        Color border = Theme.Blend(Enabled ? Theme.Blend(Theme.Border, Theme.PrimarySoftBorder, h) : Theme.Border, Theme.Primary, s);
+        float borderWidth = 1f + s;
 
         var rect = new RectangleF(1f, 1f, Width - 2.5f, Height - 2.5f);
         using (var path = Theme.RoundedRect(rect, Theme.S(8f)))
@@ -612,16 +709,45 @@ public class OptionCard : RadioButton
             g.DrawPath(p, path);
         }
 
+        // Accent bar on the left edge grows in with the selection.
+        if (s > 0.01f)
+        {
+            float barHeight = (Height - Theme.S(24f)) * s;
+            var bar = new RectangleF(Theme.S(5f), (Height - barHeight) / 2f, Theme.S(3f), barHeight);
+            using var barPath = Theme.RoundedRect(bar, Theme.S(1.5f));
+            using var barBrush = new SolidBrush(Color.FromArgb((int)(255 * s), Theme.Primary));
+            g.FillPath(barBrush, barPath);
+        }
+
         // Letter badge
         int badge = Theme.S(34);
         var badgeRect = new RectangleF(Theme.S(16), Theme.S(12), badge, badge);
-        using (var bb = new SolidBrush(Checked ? Theme.Primary : Enabled ? Theme.Surface : Theme.Border))
+        using (var bb = new SolidBrush(Theme.Blend(Enabled ? Theme.Surface : Theme.Border, Theme.Primary, s)))
             g.FillEllipse(bb, badgeRect);
-        using (var bp = new Pen(Checked ? Theme.Primary : Theme.BorderStrong, 1.2f))
+        using (var bp = new Pen(Theme.Blend(Theme.Blend(Theme.BorderStrong, Theme.PrimarySoftBorder, h), Theme.Primary, s), 1.2f))
             g.DrawEllipse(bp, badgeRect);
         TextRenderer.DrawText(g, Letter, Theme.BodyStrong, Rectangle.Round(badgeRect),
-            Checked ? Color.White : Enabled ? Theme.TextSecondary : Theme.TextMuted,
+            Theme.Blend(Enabled ? Theme.TextSecondary : Theme.TextMuted, Color.White, s),
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+
+        // Selected indicator: a check mark that scales in on the right.
+        if (s > 0.01f)
+        {
+            float size = Theme.S(24f) * (0.6f + 0.4f * s);
+            float cx = Width - Theme.S(28f), cy = badgeRect.Y + badge / 2f;
+            var circle = new RectangleF(cx - size / 2f, cy - size / 2f, size, size);
+            using (var cb = new SolidBrush(Color.FromArgb((int)(255 * s), Theme.Primary)))
+                g.FillEllipse(cb, circle);
+            float k = size / 24f;
+            using var check = new Pen(Color.FromArgb((int)(255 * s), Color.White), 2f * k)
+            { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            g.DrawLines(check, new[]
+            {
+                new PointF(cx - 5.5f * k, cy + 0.2f * k),
+                new PointF(cx - 1.5f * k, cy + 4f * k),
+                new PointF(cx + 5.5f * k, cy - 4f * k)
+            });
+        }
 
         var textRect = new Rectangle(TextLeft, Theme.S(15), Width - TextLeft - TextRightPad, Height - Theme.S(22));
         TextRenderer.DrawText(g, Text, Font, textRect,
@@ -666,8 +792,19 @@ public class SidebarButton : Button
         set { active = value; Invalidate(); }
     }
 
-    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+    private float hoverT;
+    private Tween? hoverTween;
+
+    private void AnimateHover(bool on)
+    {
+        hover = on;
+        hoverTween?.Cancel();
+        float start = hoverT, end = on ? 1f : 0f;
+        hoverTween = Animator.Animate(on ? 110 : 180, v => { hoverT = start + (end - start) * v; Invalidate(); }, null, Easing.OutCubic, this);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { AnimateHover(true); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { AnimateHover(false); base.OnMouseLeave(e); }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -676,14 +813,14 @@ public class SidebarButton : Button
         g.Clear(Theme.Sidebar);
 
         var rect = new RectangleF(Theme.S(10), Theme.S(2), Width - Theme.S(20), Height - Theme.S(4));
-        if (active || hover)
+        if (active || hoverT > 0.01f)
         {
             using var path = Theme.RoundedRect(rect, Theme.S(6f));
-            using var b = new SolidBrush(active ? Theme.SidebarActive : Theme.SidebarHover);
+            using var b = new SolidBrush(active ? Theme.SidebarActive : Theme.Blend(Theme.Sidebar, Theme.SidebarHover, hoverT));
             g.FillPath(b, path);
         }
 
-        var color = active ? Color.White : hover ? Color.White : Theme.SidebarText;
+        var color = active ? Color.White : Theme.Blend(Theme.SidebarText, Color.White, hoverT);
         TextRenderer.DrawText(g, Glyph, Icons.Font, new Rectangle(Theme.S(24), 0, Theme.S(24), Height), color,
             TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
         TextRenderer.DrawText(g, Text, Font, new Rectangle(Theme.S(56), 0, Width - Theme.S(64), Height), color,
@@ -753,18 +890,33 @@ public class Pill : Control
 
     public string Glyph { get; set; } = "";
 
+    /// <summary>Logical height (40 for header timers, smaller for inline tags).</summary>
+    public int PillHeight { get; set; } = 40;
+
+    private Color targetFill = Theme.PrimarySoft, targetFore = Theme.Primary;
+    private Tween? colorTween;
+
+    /// <summary>Changes colours with a short cross-fade (status changes read as a transition, not a jump).</summary>
     public void SetColors(Color background, Color foreground)
     {
-        if (background == fill && foreground == fore) return;
-        fill = background;
-        fore = foreground;
-        Invalidate();
+        if (background == targetFill && foreground == targetFore) return;
+        targetFill = background;
+        targetFore = foreground;
+        colorTween?.Cancel();
+        Color fromFill = fill, fromFore = fore;
+        colorTween = Animator.Animate(IsHandleCreated ? 220 : 0, v =>
+        {
+            fill = Theme.Blend(fromFill, background, v);
+            fore = Theme.Blend(fromFore, foreground, v);
+            Invalidate();
+        }, null, Easing.OutCubic, this);
     }
 
     public override Size GetPreferredSize(Size proposedSize)
     {
         int glyph = string.IsNullOrEmpty(Glyph) ? 0 : Theme.S(24);
-        return new Size(TextRenderer.MeasureText(Text, Font).Width + glyph + Theme.S(28), Theme.S(40));
+        int pad = PillHeight >= 36 ? Theme.S(28) : Theme.S(20);
+        return new Size(TextRenderer.MeasureText(Text, Font).Width + glyph + pad, Theme.S(PillHeight));
     }
 
     protected override void OnTextChanged(EventArgs e)
@@ -784,7 +936,7 @@ public class Pill : Control
         using (var b = new SolidBrush(fill))
             g.FillPath(b, path);
 
-        int x = Theme.S(14);
+        int x = PillHeight >= 36 ? Theme.S(14) : Theme.S(10);
         if (!string.IsNullOrEmpty(Glyph))
         {
             TextRenderer.DrawText(g, Glyph, Icons.Font, new Rectangle(x, 0, Theme.S(22), Height), fore,

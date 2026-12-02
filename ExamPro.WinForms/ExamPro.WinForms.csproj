@@ -6,7 +6,16 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <!-- Display name (file properties, Task Manager). The project and .exe keep their ExamPro.* names. -->
+    <Product>ExamCore</Product>
+    <AssemblyTitle>ExamCore</AssemblyTitle>
+    <!-- UORMSSN community logo: Explorer, taskbar and Alt+Tab icon -->
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Brand artwork, loaded by Ui/Brand.cs -->
+    <EmbeddedResource Include="Assets\*.png;Assets\*.ico" />
+  </ItemGroup>
   <ItemGroup>
     <None Update="appsettings.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

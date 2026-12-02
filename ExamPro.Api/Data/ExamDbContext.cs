@@ -63,12 +63,23 @@ public class ExamDbContext(DbContextOptions<ExamDbContext> options)
         {
             e.Property(x => x.Username).HasMaxLength(64);
             e.HasIndex(x => x.Username).IsUnique();
+            e.Property(x => x.PasswordSalt).HasMaxLength(256);
+            e.Property(x => x.FullName).HasMaxLength(200).HasDefaultValue("");
+            e.Property(x => x.Email).HasMaxLength(200).HasDefaultValue("");
+            e.Property(x => x.Role).HasMaxLength(50).HasDefaultValue("Administrator");
         });
 
         modelBuilder.Entity<AdminToken>(e =>
         {
+            // Token holds the SHA-256 hex hash of the bearer token, never the token itself.
             e.Property(x => x.Token).HasMaxLength(64);
             e.HasIndex(x => x.Token).IsUnique();
+            e.HasIndex(x => x.AdminId);
+            e.HasIndex(x => x.ExpiresAtUtc);
+            e.HasOne<Admin>()
+                .WithMany()
+                .HasForeignKey(x => x.AdminId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<AuditLog>(e =>

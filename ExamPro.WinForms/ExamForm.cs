@@ -39,9 +39,12 @@ public partial class ExamForm : Form
     private CardPanel questionCard = null!;
     private Label lblQuestionNumber = null!;
     private Label lblQuestion = null!;
-    private Label lblStatus = null!;
+    private Pill answerTag = null!;
+    private Pill reviewTag = null!;
+    private StatusText lblStatus = null!;
 
-    private TableLayoutPanel optionsGroup = null!;
+    private Panel questionHeader = null!;
+    private Label lblHint = null!;
 
     private OptionCard optionA = null!;
     private OptionCard optionB = null!;
@@ -51,8 +54,15 @@ public partial class ExamForm : Form
     private ThemedButton btnPrevious = null!;
     private ThemedButton btnNext = null!;
     private ThemedButton btnSubmit = null!;
+    private ThemedButton btnReview = null!;
 
     private System.Windows.Forms.Timer examTimer = null!;
+
+    // Animates only the visual swap between questions; the question itself changes instantly.
+    private ContentTransition questionTransition = null!;
+
+    /// <summary>Raised once the window has finished fading in.</summary>
+    public event EventHandler? EntranceCompleted;
 
     // Tracking states
     private readonly Dictionary<int, string> answers = new();
@@ -63,6 +73,8 @@ public partial class ExamForm : Form
     private int[] questionTimeRemaining = Array.Empty<int>(); // Seconds remaining per question
     private readonly Dictionary<int, string> confirmedAnswers = new(); // What the server actually has
     private readonly SemaphoreSlim saveGate = new(1, 1);      // Answer saves run one at a time, in click order
+    private readonly HashSet<int> reviewQuestions = new();    // Marked for review (client-side reminder only)
+    private readonly Dictionary<int, int> pendingSaves = new(); // Question ID -> saves in flight
     private bool submitted = false;
 
     private OptionCard[] Options => new[] { optionA, optionB, optionC, optionD };
@@ -84,7 +96,7 @@ public partial class ExamForm : Form
             throw new ArgumentException("The exam contains no questions.", nameof(start));
 
         // Full-screen examination settings
-        Text = "ExamPro - Secure Examination";
+        Text = $"{Brand.AppName} - Secure Examination";
         WindowState = FormWindowState.Maximized;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
@@ -96,6 +108,8 @@ public partial class ExamForm : Form
 
         KeyPreview = true;
         ShowInTaskbar = true;
+        DoubleBuffered = true;
+        WindowFader.FadeInOnShow(this, 240, () => EntranceCompleted?.Invoke(this, EventArgs.Empty));
 
         // Resumed attempt: restore what the server already holds.
         foreach (var saved in start.SavedAnswers ?? new List<SavedAnswerItem>())
@@ -126,8 +140,7 @@ public partial class ExamForm : Form
             AdjustLayout();
             if (start.Resumed)
             {
-                lblStatus.ForeColor = Theme.Primary;
-                lblStatus.Text = $"Exam resumed. {savedAnswers.Count} saved answer(s) restored.";
+                SetStatus($"Exam resumed. {savedAnswers.Count} saved answer(s) restored.", Theme.Primary);
             }
         };
 
@@ -199,15 +212,25 @@ public partial class ExamForm : Form
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var logo = new LogoMark(38) { Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, Theme.S(14), 0) };
-        layout.Controls.Add(logo, 0, 0);
+        // Co-branding: app logo (UORMSSN), hairline, university crest.
+        var marks = UiFactory.Row();
+        marks.Anchor = AnchorStyles.Left;
+        marks.Margin = new Padding(0, 0, Theme.S(16), 0);
+        marks.Controls.Add(new LogoMark(44) { Margin = new Padding(0) });
+        marks.Controls.Add(new Panel { BackColor = Theme.Border, Width = 1, Height = Theme.S(36), Margin = new Padding(Theme.S(12), Theme.S(4), Theme.S(12), 0) });
+        var universityMark = new UniversityMark(44) { Margin = new Padding(0) };
+        var universityTip = new ToolTip();
+        universityTip.SetToolTip(universityMark, Brand.UniversityName);
+        universityMark.Disposed += (_, _) => universityTip.Dispose();
+        marks.Controls.Add(universityMark);
+        layout.Controls.Add(marks, 0, 0);
 
         // Titles shrink with an ellipsis instead of wrapping when the timers need the space.
         var titles = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0), BackColor = Theme.Surface };
         titles.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
         titles.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
         lblTitle = new Label { Text = examTitle, Font = Theme.H2, ForeColor = Theme.Text, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.BottomLeft, UseMnemonic = false, Margin = new Padding(0) };
-        var subtitle = new Label { Text = $"{studentName}  ·  {questions.Count} questions  ·  Answers save automatically", Font = Theme.Small, ForeColor = Theme.TextMuted, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.TopLeft, UseMnemonic = false, Margin = new Padding(0) };
+        var subtitle = new Label { Text = $"{Brand.UniversityName}  ·  {studentName}  ·  {questions.Count} questions  ·  Answers save automatically", Font = Theme.Small, ForeColor = Theme.TextMuted, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.TopLeft, UseMnemonic = false, Margin = new Padding(0) };
         titles.Controls.Add(lblTitle, 0, 0);
         titles.Controls.Add(subtitle, 0, 1);
         layout.Controls.Add(titles, 1, 0);
@@ -250,48 +273,74 @@ public partial class ExamForm : Form
 
     private Control BuildQuestionArea()
     {
-        body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = new Padding(0), Padding = Theme.S(28, 18, 28, 18), BackColor = Theme.Background };
+        body = new SmoothPanel { Dock = DockStyle.Fill, AutoScroll = true, Margin = new Padding(0), Padding = Theme.S(28, 18, 28, 18), BackColor = Theme.Background };
 
+        // The card is laid out by hand in LayoutQuestionCard(): nested auto-size panels re-measured
+        // every row on each question change (up to ~150 ms when the height changed).
         questionCard = new CardPanel
         {
             Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = Theme.S(32, 26, 32, 18)
         };
 
-        var stack = UiFactory.Stack();
-        stack.Dock = DockStyle.Top;
+        // Question number on the left; answer status and review marker on the right.
+        questionHeader = new Panel { BackColor = Color.Transparent, Height = Theme.S(28) };
+        lblQuestionNumber = new Label
+        {
+            Text = "QUESTION 1", Font = Theme.Caption, ForeColor = Theme.Primary, BackColor = Color.Transparent,
+            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, AutoSize = false
+        };
+        var tags = UiFactory.Row();
+        tags.Dock = DockStyle.Right;
+        tags.Padding = new Padding(0, Theme.S(1), 0, 0);
+        reviewTag = CreateTag(Icons.Flag);
+        reviewTag.Text = "Marked for review";
+        reviewTag.SetColors(Theme.WarningSoft, Theme.Warning);
+        reviewTag.Size = reviewTag.GetPreferredSize(Size.Empty);
+        reviewTag.Visible = false;
+        answerTag = CreateTag("");
+        tags.Controls.Add(reviewTag);
+        tags.Controls.Add(answerTag);
+        questionHeader.Controls.Add(lblQuestionNumber);
+        questionHeader.Controls.Add(tags);
 
-        // Question Number Header
-        lblQuestionNumber = stack.AddRow(UiFactory.Label("QUESTION 1", Theme.Caption, Theme.Primary));
-        lblQuestionNumber.Margin = new Padding(0, 0, 0, Theme.S(8));
+        // Question text (wraps; the card grows with long questions)
+        lblQuestion = new Label { Font = Theme.QuestionText, ForeColor = Theme.Text, BackColor = Color.Transparent, AutoSize = false, UseMnemonic = false };
+        lblHint = new Label { Text = "Select one answer. Your choice is saved immediately.", Font = Theme.Small, ForeColor = Theme.TextMuted, BackColor = Color.Transparent, AutoSize = false, UseMnemonic = false };
 
-        // Question Text (wraps; the card grows with long questions)
-        lblQuestion = stack.AddRow(UiFactory.Label("", Theme.QuestionText, Theme.Text));
-        lblQuestion.Margin = new Padding(0, 0, 0, Theme.S(6));
-
-        var hint = stack.AddRow(UiFactory.Label("Select one answer. Your choice is saved immediately.", Theme.Small, Theme.TextMuted));
-        hint.Margin = new Padding(0, 0, 0, Theme.S(18));
-
-        // Answer Options
-        optionsGroup = UiFactory.Stack();
+        // Answer options: same parent, so they behave as one radio group.
         optionA = CreateOption("A");
         optionB = CreateOption("B");
         optionC = CreateOption("C");
         optionD = CreateOption("D");
 
+        questionCard.Controls.Add(questionHeader);
+        questionCard.Controls.Add(lblQuestion);
+        questionCard.Controls.Add(lblHint);
         foreach (var option in Options)
         {
-            optionsGroup.AddRow(option);
+            questionCard.Controls.Add(option);
             option.CheckedChanged += Option_CheckedChanged;
         }
-
-        stack.AddRow(optionsGroup);
-        questionCard.Controls.Add(stack);
         body.Controls.Add(questionCard);
+
+        // Question changes animate snapshots of the card on an overlay; the real controls are
+        // reused for every question (never rebuilt) and update before the animation starts.
+        questionTransition = new ContentTransition(body);
+        questionTransition.ClickThrough += (_, control) =>
+        {
+            if (control is OptionCard option) SelectOption(option);
+        };
         body.Resize += (_, _) => AdjustLayout();
+        body.ClientSizeChanged += (_, _) => AdjustLayout(); // vertical scrollbar appearing/disappearing
         return body;
+    }
+
+    private static Pill CreateTag(string glyph)
+    {
+        var tag = new Pill { PillHeight = 26, Font = Theme.SmallStrong, Glyph = glyph, Margin = new Padding(Theme.S(6), 0, 0, 0) };
+        tag.Height = Theme.S(26);
+        return tag;
     }
 
     private Control BuildFooter()
@@ -303,7 +352,8 @@ public partial class ExamForm : Form
             e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
         };
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, BackColor = Theme.Surface, Margin = new Padding(0) };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, BackColor = Theme.Surface, Margin = new Padding(0) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -313,30 +363,28 @@ public partial class ExamForm : Form
         // Navigation & Submission Buttons
         btnPrevious = CreateButton("Previous", ButtonVariant.Secondary, Icons.Back);
         btnNext = CreateButton("Next", ButtonVariant.Primary, Icons.Forward);
+        btnReview = CreateButton("Mark for review", ButtonVariant.Ghost, Icons.Flag);
+        btnReview.Margin = new Padding(Theme.S(8), 0, 0, 0);
         btnSubmit = CreateButton("Submit exam", ButtonVariant.Success, Icons.Send);
 
         btnPrevious.Click += (s, e) => PreviousQuestion();
         btnNext.Click += (s, e) => NextQuestion();
+        btnReview.Click += (s, e) => ToggleReview();
         btnSubmit.Click += async (s, e) => await SubmitExam(askConfirmation: true);
 
-        // Status Message Label
-        lblStatus = new Label
+        // Status message: fades in on every change
+        lblStatus = new StatusText
         {
-            Text = "",
             Font = Theme.Body,
-            ForeColor = Theme.Success,
-            AutoSize = false,
-            AutoEllipsis = true,
             Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Margin = Theme.S(16, 0, 16, 0),
-            UseMnemonic = false
+            Margin = Theme.S(16, 0, 16, 0)
         };
 
         layout.Controls.Add(btnPrevious, 0, 0);
         layout.Controls.Add(btnNext, 1, 0);
-        layout.Controls.Add(lblStatus, 2, 0);
-        layout.Controls.Add(btnSubmit, 3, 0);
+        layout.Controls.Add(btnReview, 2, 0);
+        layout.Controls.Add(lblStatus, 3, 0);
+        layout.Controls.Add(btnSubmit, 4, 0);
 
         footer.Controls.Add(layout);
         return footer;
@@ -374,14 +422,35 @@ public partial class ExamForm : Form
             body.Padding = new Padding(side, Theme.S(18), side, Theme.S(18));
 
         int innerWidth = Math.Max(Theme.S(240), body.ClientSize.Width - side * 2 - questionCard.Padding.Horizontal);
-        lblQuestion.MaximumSize = new Size(innerWidth, 0);
+        LayoutQuestionCard(innerWidth);
+    }
+
+    /// <summary>Positions the card's contents directly from measured text heights: one cheap pass.</summary>
+    private void LayoutQuestionCard(int width)
+    {
+        const TextFormatFlags wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl;
+        int x = questionCard.Padding.Left;
+        int y = questionCard.Padding.Top;
+
+        questionHeader.SetBounds(x, y, width, Theme.S(28));
+        y += questionHeader.Height + Theme.S(10);
+
+        int textHeight = TextRenderer.MeasureText(string.IsNullOrEmpty(lblQuestion.Text) ? " " : lblQuestion.Text, lblQuestion.Font, new Size(width, int.MaxValue), wrap).Height;
+        lblQuestion.SetBounds(x, y, width, textHeight + Theme.S(2));
+        y += lblQuestion.Height + Theme.S(6);
+
+        int hintHeight = TextRenderer.MeasureText(lblHint.Text, lblHint.Font, new Size(width, int.MaxValue), wrap).Height;
+        lblHint.SetBounds(x, y, width, hintHeight + Theme.S(2));
+        y += lblHint.Height + Theme.S(18);
 
         foreach (var option in Options)
         {
-            int height = option.GetHeightForWidth(innerWidth);
-            if (option.Height != height) option.Height = height;
-            if (option.Width != innerWidth) option.Width = innerWidth;
+            option.SetBounds(x, y, width, option.GetHeightForWidth(width));
+            y += option.Height + option.Margin.Bottom;
         }
+
+        int height = y - Theme.S(Theme.Space3) + questionCard.Padding.Bottom;
+        if (questionCard.Height != height) questionCard.Height = height;
     }
 
     private void RenderQuestion()
@@ -406,7 +475,6 @@ public partial class ExamForm : Form
 
         // Re-measure: the new question/options may need more or less height
         AdjustLayout();
-        body.AutoScrollPosition = Point.Empty;
 
         optionA.Checked = false;
         optionB.Checked = false;
@@ -431,7 +499,14 @@ public partial class ExamForm : Form
             }
         }
 
+        // A newly loaded question shows its saved answer straight away; only clicks animate.
+        foreach (var option in Options)
+            option.CompleteAnimation();
+
         loadingQuestion = false;
+
+        UpdateQuestionTags();
+        body.AutoScrollPosition = Point.Empty;
 
         btnPrevious.Enabled = currentQuestionIndex > 0;
         btnNext.Enabled = currentQuestionIndex < questions.Count - 1;
@@ -444,24 +519,96 @@ public partial class ExamForm : Form
 
         if (isExpired)
         {
-            lblStatus.ForeColor = Theme.Danger;
-            lblStatus.Text = "Time expired for this question. It cannot be answered or modified.";
+            SetStatus("Time expired for this question. It cannot be answered or modified.", Theme.Danger);
         }
         else if (isLocked)
         {
-            lblStatus.ForeColor = Theme.TextMuted;
-            lblStatus.Text = "This question is locked according to examination rules.";
+            SetStatus("This question is locked according to examination rules.", Theme.TextMuted);
         }
         else if (savedAnswers.Contains(question.QuestionId))
         {
-            lblStatus.ForeColor = Theme.Success;
-            lblStatus.Text = "Answer saved successfully.";
+            SetStatus("Answer saved successfully.", Theme.Success);
         }
         else
         {
-            lblStatus.Text = "";
+            lblStatus.Clear();
         }
     }
+
+    private enum NavigationKind { Step, Jump }
+
+    /// <summary>
+    /// Moves to another question. All questions and answers are already in memory, so the new
+    /// question is rendered immediately (no API call, no database work); the transition only
+    /// animates snapshots of the old and new card. Rapid clicks continue from the frame on screen.
+    /// </summary>
+    private void NavigateTo(int index, NavigationKind kind)
+    {
+        if (index < 0 || index >= questions.Count || index == currentQuestionIndex)
+            return;
+
+        int direction = index > currentQuestionIndex ? 1 : -1;
+        // Next/Previous: a clear horizontal slide. Jumps from the navigator: a shorter, subtler slide.
+        int distance = kind == NavigationKind.Step ? 56 : 24;
+        double duration = kind == NavigationKind.Step ? 260 : 220;
+
+        questionTransition.Run(() =>
+        {
+            currentQuestionIndex = index;
+            RenderQuestion();
+        }, questionCard, direction, TransitionAxis.Horizontal, distance, duration);
+    }
+
+    private void UpdateQuestionTags()
+    {
+        var qId = questions[currentQuestionIndex].QuestionId;
+        bool marked = reviewQuestions.Contains(qId);
+
+        if (expiredQuestions.Contains(qId))
+        {
+            answerTag.Text = "Time expired";
+            answerTag.SetColors(Theme.DangerSoft, Theme.Danger);
+        }
+        else if (lockedQuestions.Contains(qId))
+        {
+            answerTag.Text = "Locked";
+            answerTag.SetColors(Theme.Border, Theme.TextMuted);
+        }
+        else if (pendingSaves.ContainsKey(qId))
+        {
+            answerTag.Text = "Saving…";
+            answerTag.SetColors(Theme.PrimarySoft, Theme.Primary);
+        }
+        else if (savedAnswers.Contains(qId))
+        {
+            answerTag.Text = "Answered";
+            answerTag.SetColors(Theme.SuccessSoft, Theme.Success);
+        }
+        else
+        {
+            answerTag.Text = "Not answered";
+            answerTag.SetColors(Theme.SurfaceAlt, Theme.TextMuted);
+        }
+        answerTag.Size = answerTag.GetPreferredSize(Size.Empty);
+
+        reviewTag.Visible = marked;
+        btnReview.Text = marked ? "Unmark review" : "Mark for review";
+        btnReview.Enabled = !submitting && !submitted && !expiredQuestions.Contains(qId) && !lockedQuestions.Contains(qId);
+    }
+
+    private void ToggleReview()
+    {
+        if (submitting || submitted) return;
+        var qId = questions[currentQuestionIndex].QuestionId;
+        bool marked = !reviewQuestions.Remove(qId);
+        if (marked) reviewQuestions.Add(qId);
+        progressTracker.SetMarkedForReview(currentQuestionIndex, marked);
+        UpdateQuestionTags();
+        SetStatus(marked ? $"Question {currentQuestionIndex + 1} marked for review." : $"Review mark removed from Question {currentQuestionIndex + 1}.",
+            marked ? Theme.Warning : Theme.TextMuted);
+    }
+
+    private void SetStatus(string text, Color color) => lblStatus.Set(text, color);
 
     private void UpdateAllQuestionStatuses()
     {
@@ -520,9 +667,10 @@ public partial class ExamForm : Form
             radio == optionC ? "C" : "D";
 
         answers[questionId] = selectedOption;
+        pendingSaves[questionId] = pendingSaves.GetValueOrDefault(questionId) + 1;
 
-        lblStatus.ForeColor = Theme.Primary;
-        lblStatus.Text = "Saving answer…";
+        SetStatus("Saving answer…", Theme.Primary);
+        UpdateQuestionTags();
 
         string? saveError = null;
         ApiException? terminalError = null;
@@ -555,8 +703,7 @@ public partial class ExamForm : Form
 
             if (questionIndex == currentQuestionIndex)
             {
-                lblStatus.ForeColor = Theme.Success;
-                lblStatus.Text = "Answer saved successfully.";
+                SetStatus("Answer saved successfully.", Theme.Success);
                 UpdateQuestionTimerDisplay();
             }
         }
@@ -572,14 +719,19 @@ public partial class ExamForm : Form
             if (questionIndex == currentQuestionIndex)
                 RenderQuestion();
 
-            lblStatus.ForeColor = Theme.Danger;
-            lblStatus.Text = $"Answer for Question {questionIndex + 1} could not be saved.";
+            SetStatus($"Answer for Question {questionIndex + 1} could not be saved.", Theme.Danger);
             saveError = ex.Message;
             if (ex is ApiException api && IsTerminal(api)) terminalError = api;
         }
         finally
         {
             saveGate.Release();
+            if (pendingSaves.TryGetValue(questionId, out int pending) && pending > 1)
+                pendingSaves[questionId] = pending - 1;
+            else
+                pendingSaves.Remove(questionId);
+            if (!IsDisposed && questionIndex == currentQuestionIndex)
+                UpdateQuestionTags();
         }
 
         if (terminalError != null)
@@ -621,31 +773,23 @@ public partial class ExamForm : Form
         if (expiredQuestions.Contains(targetQ.QuestionId) || lockedQuestions.Contains(targetQ.QuestionId))
         {
             System.Media.SystemSounds.Beep.Play();
-            lblStatus.ForeColor = Theme.Danger;
-            lblStatus.Text = $"Question {index + 1} has expired or is locked. Access is disallowed.";
+            SetStatus($"Question {index + 1} has expired or is locked. Access is disallowed.", Theme.Danger);
             return;
         }
 
-        currentQuestionIndex = index;
-        RenderQuestion();
+        NavigateTo(index, NavigationKind.Jump);
     }
 
     private void PreviousQuestion()
     {
         if (currentQuestionIndex > 0)
-        {
-            currentQuestionIndex--;
-            RenderQuestion();
-        }
+            NavigateTo(currentQuestionIndex - 1, NavigationKind.Step);
     }
 
     private void NextQuestion()
     {
         if (currentQuestionIndex < questions.Count - 1)
-        {
-            currentQuestionIndex++;
-            RenderQuestion();
-        }
+            NavigateTo(currentQuestionIndex + 1, NavigationKind.Step);
     }
 
     // Keyboard: Left/Right (or PageUp/PageDown) move between questions, A-D or 1-4 pick an answer.
@@ -667,6 +811,13 @@ public partial class ExamForm : Form
                 case Keys.Up:
                 case Keys.Down:
                     return true;
+                case Keys.R:
+                    if (btnReview.Enabled) ToggleReview();
+                    return true;
+                case Keys.Alt | Keys.F4:
+                case Keys.Escape:
+                    RefuseToLeave();
+                    return true;
                 case Keys.A: case Keys.D1: case Keys.NumPad1: SelectOption(optionA); return true;
                 case Keys.B: case Keys.D2: case Keys.NumPad2: SelectOption(optionB); return true;
                 case Keys.C: case Keys.D3: case Keys.NumPad3: SelectOption(optionC); return true;
@@ -676,10 +827,12 @@ public partial class ExamForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    private static void SelectOption(OptionCard option)
+    private void SelectOption(OptionCard option)
     {
         if (option.Enabled && !option.Checked)
         {
+            // Answering always wins over a running transition: show the real card at once.
+            questionTransition.Finish();
             option.Focus();
             option.Checked = true;
         }
@@ -771,9 +924,9 @@ public partial class ExamForm : Form
             // Disable options
             foreach (var option in Options)
                 option.Enabled = false;
+            UpdateQuestionTags();
 
-            lblStatus.ForeColor = Theme.Danger;
-            lblStatus.Text = $"Time expired for Question {currentQuestionIndex + 1}.";
+            SetStatus($"Time expired for Question {currentQuestionIndex + 1}.", Theme.Danger);
 
             UpdateQuestionTimerDisplay();
 
@@ -818,8 +971,7 @@ public partial class ExamForm : Form
             var qId = questions[i].QuestionId;
             if (!expiredQuestions.Contains(qId) && !lockedQuestions.Contains(qId))
             {
-                currentQuestionIndex = i;
-                RenderQuestion();
+                NavigateTo(i, NavigationKind.Step);
                 return;
             }
         }
@@ -829,8 +981,7 @@ public partial class ExamForm : Form
             var qId = questions[i].QuestionId;
             if (!expiredQuestions.Contains(qId) && !lockedQuestions.Contains(qId))
             {
-                currentQuestionIndex = i;
-                RenderQuestion();
+                NavigateTo(i, NavigationKind.Step);
                 return;
             }
         }
@@ -856,11 +1007,12 @@ public partial class ExamForm : Form
         examTimer.Stop();
 
         btnSubmit.Enabled = false;
+        btnSubmit.Busy = true;
         btnNext.Enabled = false;
         btnPrevious.Enabled = false;
+        btnReview.Enabled = false;
 
-        lblStatus.ForeColor = Theme.Primary;
-        lblStatus.Text = "Submitting examination…";
+        SetStatus("Submitting examination…", Theme.Primary);
 
         bool timeUp = ServerNow >= endsAtUtc;
 
@@ -883,7 +1035,8 @@ public partial class ExamForm : Form
 
             submitted = true;
 
-            using (var dialog = new ExamResultDialog(result, examTitle, studentName, timeUp))
+            // Students do not see marks here; results are released by the department.
+            using (var dialog = new ExamSubmittedDialog(examTitle, studentName, savedAnswers.Count, questions.Count, timeUp))
                 dialog.ShowDialog(this);
 
             Close();
@@ -897,13 +1050,14 @@ public partial class ExamForm : Form
         {
             submitting = false;
 
+            btnSubmit.Busy = false;
             btnSubmit.Enabled = true;
             btnSubmit.Text = "Retry submit";
+            UpdateQuestionTags();
             btnNext.Enabled = currentQuestionIndex < questions.Count - 1;
             btnPrevious.Enabled = currentQuestionIndex > 0;
 
-            lblStatus.ForeColor = Theme.Danger;
-            lblStatus.Text = "Submission failed. Your saved answers are kept on the server. Press Retry submit.";
+            SetStatus("Submission failed. Your saved answers are kept on the server. Press Retry submit.", Theme.Danger);
 
             Dialogs.Error(this, ex.Message, "Submission Error");
 
@@ -922,18 +1076,11 @@ public partial class ExamForm : Form
 
         if (!submitted && !systemClosing)
         {
-            // Never close an unsubmitted exam: that left the session open and let the
-            // student start a fresh attempt. Offer to submit instead.
+            // The exam window cannot be closed while the exam is in progress (Alt+F4, taskbar
+            // "Close window", Application.Exit, ...). The only way out is Submit exam, or the
+            // timer running out, which submits automatically.
             e.Cancel = true;
-
-            if (submitting)
-                return;
-
-            if (Dialogs.Confirm(this,
-                    "Your examination is still in progress.\n\nSubmit your answers and exit?",
-                    "ExamPro Security", warning: true))
-                _ = SubmitExam(askConfirmation: false);
-
+            RefuseToLeave();
             return;
         }
 
@@ -942,21 +1089,62 @@ public partial class ExamForm : Form
         base.OnFormClosing(e);
     }
 
+    private const int WM_SYSCOMMAND = 0x0112;
+    private const int SC_CLOSE = 0xF060;
+    private const int SC_MINIMIZE = 0xF020;
+
+    /// <summary>The window manager's close/minimize commands (taskbar menu, Win+Down, ...) are ignored during the exam.</summary>
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_SYSCOMMAND && !submitted)
+        {
+            int command = (int)m.WParam & 0xFFF0;
+            if (command == SC_CLOSE || command == SC_MINIMIZE)
+            {
+                RefuseToLeave();
+                return;
+            }
+        }
+        base.WndProc(ref m);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        // Win+M / "Show desktop" can still minimize; bring the exam straight back.
+        if (!submitted && WindowState == FormWindowState.Minimized && IsHandleCreated)
+            BeginInvoke(() => { if (!submitted) { WindowState = FormWindowState.Maximized; Activate(); } });
+    }
+
+    private void RefuseToLeave()
+    {
+        System.Media.SystemSounds.Beep.Play();
+        SetStatus(submitting
+            ? "Submitting your examination… please wait."
+            : "The examination cannot be closed. Press Submit exam when you have finished.", Theme.Danger);
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        questionTransition?.Dispose();
+        examTimer?.Stop();
         // saveGate is deliberately not disposed: a save still finishing in the background releases it.
         examTimer?.Dispose();
         base.OnFormClosed(e);
     }
 }
 
-/// <summary>Result summary shown after a successful submission.</summary>
-public class ExamResultDialog : Form
+/// <summary>
+/// Shown after a successful submission. Deliberately shows no score, percentage or pass/fail:
+/// only that the exam was submitted and how many questions were answered.
+/// </summary>
+public class ExamSubmittedDialog : Form
 {
-    public ExamResultDialog(ExamSubmitResponse result, string examTitle, string studentName, bool timeUp)
+    public ExamSubmittedDialog(string examTitle, string studentName, int answered, int total, bool timeUp)
     {
         Theme.ApplyWindowDefaults(this);
-        Text = timeUp ? "Time Expired - Result" : "Exam Result";
+        Text = timeUp ? "Time is up - Exam submitted" : "Exam submitted";
+        WindowFader.FadeInOnShow(this, 200);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
@@ -971,34 +1159,25 @@ public class ExamResultDialog : Form
         var card = new CardPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = Theme.S(32, 28, 32, 24), Margin = new Padding(0) };
         var stack = UiFactory.Stack(width);
 
-        bool passed = result.Passed;
-        var badge = new Label
+        stack.AddRow(new Label
         {
             Text = Icons.Accept,
             Font = Icons.Large,
             ForeColor = Theme.Success,
             AutoSize = true,
             Margin = new Padding(0, 0, 0, Theme.S(8))
-        };
-        stack.AddRow(badge, stretch: false);
-        stack.AddRow(UiFactory.Label(timeUp ? "Time is up — your exam was submitted" : "Examination submitted successfully", Theme.H2, Theme.Text));
-        stack.AddRow(UiFactory.Paragraph($"{studentName}  ·  {examTitle}", Theme.Small, Theme.TextMuted, width)).Margin = new Padding(0, 0, 0, Theme.S(20));
+        }, stretch: false);
+        stack.AddRow(UiFactory.Label(timeUp ? "Time is up — your exam has been submitted" : "Your exam has been submitted", Theme.H2, Theme.Text));
+        stack.AddRow(UiFactory.Paragraph($"{studentName}  ·  {examTitle}", Theme.Small, Theme.TextMuted, width)).Margin = new Padding(0, 0, 0, Theme.S(18));
 
-        var scores = new TableLayoutPanel { ColumnCount = 3, AutoSize = true, Margin = new Padding(0, 0, 0, Theme.S(20)), BackColor = Color.Transparent };
-        for (int i = 0; i < 3; i++) scores.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3f));
-        scores.Controls.Add(Metric("Correct", $"{result.CorrectAnswers} / {result.TotalQuestions}"), 0, 0);
-        scores.Controls.Add(Metric("Score", result.MaxScore > 0 ? $"{result.Score:0.##} / {result.MaxScore:0.##}" : $"{result.Score:0.##}"), 1, 0);
-        scores.Controls.Add(Metric("Percentage", $"{result.Percentage:0.#}%"), 2, 0);
-        stack.AddRow(scores);
+        var receipt = new StatusBanner();
+        stack.AddRow(receipt);
+        receipt.Show($"{answered} of {total} questions answered and saved. Your answers can no longer be changed.", BannerKind.Success);
 
-        if (!string.IsNullOrEmpty(result.Status))
-        {
-            var verdict = new StatusBanner();
-            stack.AddRow(verdict);
-            verdict.Show(passed ? "Result: PASS" : "Result: Not passed", passed ? BannerKind.Success : BannerKind.Warning);
-        }
+        stack.AddRow(UiFactory.Paragraph("Results will be announced by your department.", Theme.Body, Theme.TextSecondary, width))
+            .Margin = new Padding(0, Theme.S(4), 0, Theme.S(18));
 
-        var finish = new ThemedButton("Finish") { Anchor = AnchorStyles.Right, Margin = new Padding(0, Theme.S(4), 0, 0) };
+        var finish = new ThemedButton("Finish") { Anchor = AnchorStyles.Right, Margin = new Padding(0) };
         finish.Size = new Size(Theme.S(120), Theme.S(40));
         finish.Click += (_, _) => Close();
         stack.AddRow(finish, stretch: false).Anchor = AnchorStyles.Right;
@@ -1007,14 +1186,5 @@ public class ExamResultDialog : Form
         card.Controls.Add(stack);
         card.Location = new Point(Padding.Left, Padding.Top); // AutoSize forms only pad docked children
         Controls.Add(card);
-    }
-
-    private static Control Metric(string label, string value)
-    {
-        var stack = UiFactory.Stack();
-        stack.Margin = new Padding(0, 0, Theme.S(12), 0);
-        stack.AddRow(UiFactory.Label(label.ToUpperInvariant(), Theme.Caption, Theme.TextMuted));
-        stack.AddRow(UiFactory.Label(value, Theme.H1, Theme.Text));
-        return stack;
     }
 }

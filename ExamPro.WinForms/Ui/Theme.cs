@@ -6,14 +6,14 @@ using System.Windows.Forms;
 namespace ExamPro.WinForms.Ui;
 
 /// <summary>
-/// ExamPro design system: one palette, one type scale and one spacing scale for every screen.
+/// ExamCore design system: one palette, one type scale and one spacing scale for every screen.
 /// Fonts are created once and shared; never dispose them.
 /// </summary>
 public static class Theme
 {
     // ------------------------------------------------------------------ Palette
     // Brand
-    public static readonly Color Primary = Color.FromArgb(35, 75, 140);        // ExamPro blue (unchanged brand colour)
+    public static readonly Color Primary = Color.FromArgb(35, 75, 140);        // ExamCore blue (brand colour)
     public static readonly Color PrimaryHover = Color.FromArgb(28, 63, 120);
     public static readonly Color PrimaryPressed = Color.FromArgb(22, 51, 99);
     public static readonly Color PrimarySoft = Color.FromArgb(232, 239, 250);
@@ -141,5 +141,6 @@ public static class Theme
         form.BackColor = Background;
         form.ForeColor = Text;
         form.Font = Body;
+        form.Icon = Brand.AppIcon; // UORMSSN community logo in the title bar and taskbar
     }
 }

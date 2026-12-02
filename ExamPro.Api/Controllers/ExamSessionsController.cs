@@ -195,7 +195,7 @@ public class ExamSessionsController(ExamDbContext db, AuditService audit) : ApiC
         return Ok(new { saved = true });
     }
 
-    /// <summary>Grades and closes the session. Safe to retry: an already graded session returns its result.</summary>
+    /// <summary>Grades and closes the session. Safe to retry: an already graded session returns its receipt (never its marks).</summary>
     [HttpPost("submit")]
     public async Task<IActionResult> Submit(SubmitExamRequest request)
     {
@@ -224,9 +224,12 @@ public class ExamSessionsController(ExamDbContext db, AuditService audit) : ApiC
             return Fail(409, "This exam attempt is no longer active.");
         }
 
-        var result = SessionGrader.Describe(session, exam);
-        return Ok(new SubmitExamResponse(session.Id, result.CorrectAnswers, result.TotalQuestions,
-            result.Score, result.MaxScore, result.Percentage, result.Passed, session.Status));
+        // Receipt only: the student's PC never receives marks (see SubmitExamResponse).
+        var sessionQuestions = db.ExamSessionQuestions.Where(x => x.ExamSessionId == session.Id).Select(x => x.QuestionId);
+        int total = session.TotalQuestions ?? await sessionQuestions.CountAsync();
+        int answered = await db.StudentAnswers
+            .CountAsync(a => a.ExamSessionId == session.Id && sessionQuestions.Contains(a.QuestionId));
+        return Ok(new SubmitExamResponse(session.Id, session.Status, answered, total, session.SubmittedAtUtc));
     }
 
     private async Task<ExamSession?> FindSessionAsync(int sessionId)

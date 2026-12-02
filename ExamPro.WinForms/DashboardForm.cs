@@ -39,16 +39,20 @@ public class DashboardForm : Form
 
     private readonly Label lblServer;
     private StudentRow? currentStudent;
+    private readonly ContentTransition stepTransition;
+    private readonly CardPanel card;
 
     public DashboardForm()
     {
         Theme.ApplyWindowDefaults(this);
-        Text = "ExamPro - Student Portal";
+        Text = $"{Brand.AppName} - Student Portal";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.Sizable;
         MinimumSize = Theme.S(new Size(980, 640));
         Size = Theme.S(new Size(1120, 720));
         KeyPreview = true;
+        DoubleBuffered = true;
+        WindowFader.FadeInOnShow(this, 220);
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
@@ -67,7 +71,7 @@ public class DashboardForm : Form
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
 
-        var card = new CardPanel
+        card = new CardPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -88,11 +92,8 @@ public class DashboardForm : Form
         btnLogin = signInPage.AddRow(new ThemedButton("Continue") { IconGlyph = Icons.Forward });
         btnLogin.Margin = new Padding(0, Theme.S(4), 0, Theme.S(20));
         btnLogin.Click += async (s, e) => await LoginStudent();
-        signInPage.AddRow(new Divider { Dock = DockStyle.None, Margin = new Padding(0, 0, 0, Theme.S(14)) });
-        var adminRow = UiFactory.Row();
-        adminRow.Controls.Add(UiFactory.Label("Invigilator or administrator?", Theme.Small, Theme.TextMuted));
-        adminRow.Controls.Add(UiFactory.Link("Sign in to the admin console", OpenAdminConsole));
-        signInPage.AddRow(adminRow, stretch: false);
+        // Students and administrators use the same entry field. If the value is not
+        // a valid student roll number, the administrator sign-in is offered automatically.
 
         // Step 2: choose exam
         examPage = UiFactory.Stack(inner);
@@ -140,6 +141,8 @@ public class DashboardForm : Form
 
         content.Controls.Add(card, 1, 1);
         root.Controls.Add(content, 1, 0);
+        // Sign-in step <-> exam step: the card slides and fades instead of jumping.
+        stepTransition = new ContentTransition(content);
         Controls.Add(root);
 
         AcceptButton = null; // Enter is handled per field so it never starts an exam by accident.
@@ -165,10 +168,15 @@ public class DashboardForm : Form
         var stack = UiFactory.Stack();
         stack.Dock = DockStyle.Top;
 
+        // App logo: built by the UORMSSN community.
         var logo = UiFactory.Row();
-        logo.Controls.Add(new LogoMark { Margin = new Padding(0, 0, Theme.S(12), 0) });
-        logo.Controls.Add(new Label { Text = "ExamPro", Font = Theme.H1, ForeColor = Color.White, AutoSize = true, Margin = new Padding(0, Theme.S(6), 0, 0) });
-        stack.AddRow(logo, stretch: false).Margin = new Padding(0, 0, 0, Theme.S(56));
+        logo.Controls.Add(new LogoMark(60) { Margin = new Padding(0, 0, Theme.S(14), 0) });
+        var logoText = UiFactory.Stack();
+        logoText.Margin = new Padding(0, Theme.S(6), 0, 0);
+        logoText.AddRow(new Label { Text = Brand.AppName, Font = Theme.H1, ForeColor = Color.White, AutoSize = true, Margin = new Padding(0) }, stretch: false);
+        logoText.AddRow(new Label { Text = $"by {Brand.CommunityName} · {Brand.CommunityFullName}", Font = Theme.Small, ForeColor = Theme.SidebarMuted, AutoSize = true, Margin = new Padding(0), UseMnemonic = false }, stretch: false);
+        logo.Controls.Add(logoText);
+        stack.AddRow(logo, stretch: false).Margin = new Padding(0, 0, 0, Theme.S(48));
 
         stack.AddRow(new Label { Text = "Computer-based\nexamination", Font = Theme.Display, ForeColor = Color.White, AutoSize = true, Margin = new Padding(0, 0, 0, Theme.S(14)) }, stretch: false);
         stack.AddRow(new Label
@@ -191,9 +199,21 @@ public class DashboardForm : Form
             stack.AddRow(row, stretch: false);
         }
 
+        // Institution: the university that runs the examinations.
+        var university = new TableLayoutPanel { Dock = DockStyle.Bottom, ColumnCount = 2, RowCount = 1, AutoSize = true, BackColor = Theme.Sidebar, Margin = new Padding(0), Padding = new Padding(0, 0, 0, Theme.S(18)) };
+        university.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        university.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        university.Controls.Add(new UniversityMark(64) { Margin = new Padding(0, 0, Theme.S(14), 0) }, 0, 0);
+        var universityText = UiFactory.Stack();
+        universityText.Anchor = AnchorStyles.Left;
+        universityText.AddRow(new Label { Text = Brand.UniversityName, Font = Theme.H3, ForeColor = Color.White, AutoSize = true, Margin = new Padding(0), UseMnemonic = false }, stretch: false);
+        universityText.AddRow(new Label { Text = "Official examination portal", Font = Theme.Small, ForeColor = Theme.SidebarText, AutoSize = true, Margin = new Padding(0, Theme.S(2), 0, 0) }, stretch: false);
+        university.Controls.Add(universityText, 1, 0);
+
         lblServer.Dock = DockStyle.Bottom;
         brand.Controls.Add(stack);
-        brand.Controls.Add(lblServer);
+        brand.Controls.Add(university);
+        brand.Controls.Add(lblServer); // docked last = bottom-most
         return brand;
     }
 
@@ -212,6 +232,7 @@ public class DashboardForm : Form
         try
         {
             btnLogin.Enabled = false;
+            btnLogin.Busy = true;
             btnLogin.Text = "Checking…";
             lblStatus.Show("Checking student information…", BannerKind.Info);
 
@@ -230,8 +251,11 @@ public class DashboardForm : Form
         }
         catch (ApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
-            txtRollNumber.HasError = true;
-            lblStatus.Show("No active student was found with this roll number. Check it and try again, or ask your invigilator.", BannerKind.Error);
+            // A non-student identifier falls through to administrator authentication.
+            // The admin dialog still verifies the password against the API; this is
+            // not a role bypass and does not grant access based on the username alone.
+            lblStatus.Show("Student not found. Opening administrator sign-in…", BannerKind.Info);
+            OpenAdminConsole();
         }
         catch (Exception ex)
         {
@@ -239,6 +263,7 @@ public class DashboardForm : Form
         }
         finally
         {
+            btnLogin.Busy = false;
             btnLogin.Enabled = true;
             btnLogin.Text = "Continue";
         }
@@ -255,20 +280,26 @@ public class DashboardForm : Form
         if (!string.IsNullOrWhiteSpace(currentStudent.Semester)) details.Add($"Semester {currentStudent.Semester}");
         lblStudentInfo.Text = string.Join("  ·  ", details);
 
-        signInPage.Visible = false;
-        examPage.Visible = true;
-        examStatus.Clear();
-        txtAccessCode.Text = "";
+        stepTransition.Run(() =>
+        {
+            signInPage.Visible = false;
+            examPage.Visible = true;
+            examStatus.Clear();
+            txtAccessCode.Text = "";
+        }, card, 1, TransitionAxis.Horizontal, 32, 260);
     }
 
     private void SignOutStudent()
     {
         currentStudent = null;
-        cmbExams.DataSource = null;
-        examPage.Visible = false;
-        signInPage.Visible = true;
-        txtRollNumber.Text = "";
-        lblStatus.Clear();
+        stepTransition.Run(() =>
+        {
+            cmbExams.DataSource = null;
+            examPage.Visible = false;
+            signInPage.Visible = true;
+            txtRollNumber.Text = "";
+            lblStatus.Clear();
+        }, card, -1, TransitionAxis.Horizontal, 32, 260);
         txtRollNumber.Focus();
     }
 
@@ -354,6 +385,7 @@ public class DashboardForm : Form
         try
         {
             btnStartExam.Enabled = false;
+            btnStartExam.Busy = true;
             btnStartExam.Text = "Starting examination…";
             examStatus.Show("Preparing your question paper…", BannerKind.Info);
 
@@ -379,19 +411,23 @@ public class DashboardForm : Form
 
             using ExamForm examForm = new ExamForm(result, selectedExam.Title, currentStudent.FullName);
 
-            Hide();
+            // The exam window fades in over the portal; the portal hides once it is fully covered.
+            examForm.EntranceCompleted += (_, _) => Hide();
+            btnStartExam.Busy = false;
             try
             {
                 examForm.ShowDialog(this);
             }
             finally
             {
-                Show();
+                // Reset for the next student while hidden, then fade the portal back in.
+                if (!Visible) SignOutStudent();
+                WindowFader.ShowFaded(this);
                 Activate();
             }
 
             // The attempt is over: return to the sign-in screen for the next student.
-            SignOutStudent();
+            if (currentStudent != null) SignOutStudent();
         }
         catch (ApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Forbidden)
         {
@@ -404,6 +440,7 @@ public class DashboardForm : Form
         }
         finally
         {
+            btnStartExam.Busy = false;
             btnStartExam.Enabled = true;
             btnStartExam.Text = "Start examination";
         }
@@ -418,35 +455,24 @@ public class DashboardForm : Form
         }
         finally
         {
-            Show();
+            WindowFader.ShowFaded(this);
             Activate();
             txtRollNumber.Focus();
         }
     }
 }
 
-/// <summary>The ExamPro logo mark: a rounded square with a check.</summary>
-public class LogoMark : Control
+/// <summary>The app logo: the UORMSSN (Students Skills Networks Society) community logo, which built ExamCore.</summary>
+public class LogoMark : BrandImage
 {
-    public LogoMark(int size = 40)
-    {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        Size = new Size(Theme.S(size), Theme.S(size));
-    }
+    public LogoMark(int size = 40) : base(Brand.CommunityLogo, size, size) { }
+}
 
-    public Color Fill { get; set; } = Theme.Primary;
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Theme.EffectiveBackColor(Parent, Theme.Sidebar));
-        using (var path = Theme.RoundedRect(new RectangleF(0, 0, Width - 1, Height - 1), Width / 4f))
-        using (var b = new SolidBrush(Fill))
-            g.FillPath(b, path);
-
-        float w = Width;
-        using var pen = new Pen(Color.White, w / 11f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
-        g.DrawLines(pen, new[] { new PointF(w * 0.28f, w * 0.52f), new PointF(w * 0.44f, w * 0.68f), new PointF(w * 0.73f, w * 0.34f) });
-    }
+/// <summary>The University of Rasul, Mandi Bahauddin crest (shield), sized by height.</summary>
+public class UniversityMark : BrandImage
+{
+    public UniversityMark(int height)
+        : base(Brand.UniversityShield,
+               (int)Math.Round(height * Brand.UniversityShield.Width / (double)Brand.UniversityShield.Height), height)
+    { }
 }

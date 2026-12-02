@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace ExamPro.WinForms;
 
-/// <summary>Error returned by the ExamPro server, with a message that can be shown to the user as-is.</summary>
+/// <summary>Error returned by the ExamCore server, with a message that can be shown to the user as-is.</summary>
 public sealed class ApiException : Exception
 {
     public ApiException(string message, HttpStatusCode? statusCode = null, Exception? inner = null)
@@ -78,11 +78,11 @@ public static class ApiClient
         }
         catch (TaskCanceledException ex)
         {
-            throw new ApiException("The ExamPro server did not respond in time. Please check the network connection and try again.", null, ex);
+            throw new ApiException("The ExamCore server did not respond in time. Please check the network connection and try again.", null, ex);
         }
         catch (HttpRequestException ex)
         {
-            throw new ApiException($"Cannot connect to the ExamPro server at {BaseUrl}.\n\nCheck that the server is running and this computer is connected to the network.", null, ex);
+            throw new ApiException($"Cannot connect to the ExamCore server at {BaseUrl}.\n\nCheck that the server is running and this computer is connected to the network.", null, ex);
         }
 
         using (response)
@@ -105,7 +105,7 @@ public static class ApiClient
             }
             catch (JsonException ex)
             {
-                throw new ApiException("The server sent a response this version of ExamPro could not read.", response.StatusCode, ex);
+                throw new ApiException("The server sent a response this version of ExamCore could not read.", response.StatusCode, ex);
             }
         }
     }
@@ -209,15 +209,13 @@ public record ExamStartResponse(
     DateTime ServerTimeUtc = default
 );
 
+/// <summary>Submission receipt. The server sends no marks to the student's PC; results are admin-only.</summary>
 public record ExamSubmitResponse(
     int SessionId,
-    int CorrectAnswers,
-    int TotalQuestions,
-    decimal Score,
-    decimal MaxScore = 0,
-    decimal Percentage = 0,
-    bool Passed = false,
-    string Status = ""
+    string Status = "",
+    int AnsweredQuestions = 0,
+    int TotalQuestions = 0,
+    DateTime? SubmittedAtUtc = null
 );
 
 // ---------------------------------------------------------------- Administration

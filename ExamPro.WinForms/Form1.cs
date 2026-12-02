@@ -31,9 +31,10 @@ namespace ExamPro.WinForms
             InitializeComponent();
             Theme.ApplyWindowDefaults(this);
 
-            Text = "ExamPro - Administrator Sign In";
+            Text = $"{Brand.AppName} - Administrator Sign In";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
+            WindowFader.FadeInOnShow(this, 180);
             MaximizeBox = false;
             MinimizeBox = false;
             AutoSize = true;
@@ -46,9 +47,9 @@ namespace ExamPro.WinForms
             var stack = UiFactory.Stack(width);
 
             var brand = UiFactory.Row();
-            brand.Controls.Add(new LogoMark(36) { Margin = new Padding(0, 0, Theme.S(10), 0) });
+            brand.Controls.Add(new LogoMark(44) { Margin = new Padding(0, 0, Theme.S(10), 0) });
             var brandText = UiFactory.Stack();
-            brandText.AddRow(UiFactory.Label("ExamPro", Theme.H3, Theme.Text));
+            brandText.AddRow(UiFactory.Label(Brand.AppName, Theme.H3, Theme.Text));
             brandText.AddRow(UiFactory.Label("Administration console", Theme.Small, Theme.TextMuted));
             brand.Controls.Add(brandText);
             stack.AddRow(brand, stretch: false).Margin = new Padding(0, 0, 0, Theme.S(24));
@@ -76,7 +77,15 @@ namespace ExamPro.WinForms
             buttons.Controls.Add(btnSignIn, 1, 0);
             stack.AddRow(buttons);
 
-            stack.AddRow(UiFactory.Label($"Server: {ApiClient.BaseUrl}", Theme.Small, Theme.TextMuted)).Margin = new Padding(0, Theme.S(18), 0, 0);
+            // Institution footer
+            var university = UiFactory.Row();
+            university.Margin = new Padding(0, Theme.S(20), 0, 0);
+            university.Controls.Add(new UniversityMark(30) { Margin = new Padding(0, 0, Theme.S(8), 0) });
+            var universityText = UiFactory.Stack();
+            universityText.AddRow(UiFactory.Label(Brand.UniversityName, Theme.SmallStrong, Theme.TextSecondary), stretch: false);
+            universityText.AddRow(UiFactory.Label($"Server: {ApiClient.BaseUrl}", Theme.Small, Theme.TextMuted), stretch: false);
+            university.Controls.Add(universityText);
+            stack.AddRow(university, stretch: false);
 
             card.Controls.Add(stack);
             card.Location = new Point(Padding.Left, Padding.Top); // AutoSize forms only pad docked children
@@ -132,6 +141,7 @@ namespace ExamPro.WinForms
             using (new BusyScope(this, btnSignIn, btnCancel, txtUsername, txtPassword, txtConfirm))
             {
                 banner.Show(setupMode ? "Creating account…" : "Signing in…", BannerKind.Info);
+                btnSignIn.Busy = true;
                 try
                 {
                     Session = await ApiClient.Post<AdminLoginResult>(setupMode ? "api/admin/setup" : "api/admin/login",
@@ -144,6 +154,10 @@ namespace ExamPro.WinForms
                     banner.Show(ex.Message, BannerKind.Error);
                     if (ex.StatusCode == System.Net.HttpStatusCode.Conflict) SetSetupMode(false);
                     return;
+                }
+                finally
+                {
+                    btnSignIn.Busy = false;
                 }
             }
 

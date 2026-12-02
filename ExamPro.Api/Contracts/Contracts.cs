@@ -150,15 +150,17 @@ public record SaveAnswerRequest(
 /// <summary>Exam submission. The session token is sent in the X-Session-Token header.</summary>
 public record SubmitExamRequest(int SessionId);
 
+/// <summary>
+/// Submission receipt for the student's PC. Deliberately contains no marks (no correct count, score,
+/// percentage or pass/fail): the attempt is still graded and stored, and results are released to
+/// administrators only, through the admin-only Results endpoints.
+/// </summary>
 public record SubmitExamResponse(
     int SessionId,
-    int CorrectAnswers,
+    string Status,
+    int AnsweredQuestions,
     int TotalQuestions,
-    decimal Score,
-    decimal MaxScore,
-    decimal Percentage,
-    bool Passed,
-    string Status
+    DateTime? SubmittedAtUtc
 );
 
 // ---------------------------------------------------------------- Administration

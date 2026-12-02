@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -37,6 +37,10 @@ public class QuestionBoxItem
     // Hover animation
     public bool IsHovered { get; set; }
     public float HoverProgress { get; set; } = 0.0f;
+
+    // "Marked for review" flag (independent of answered/unanswered) and its scale-in animation
+    public bool MarkedForReview { get; set; }
+    public float MarkProgress { get; set; } = 0.0f;
 
     public QuestionBoxItem(int index, Color initialColor)
     {
@@ -79,6 +83,11 @@ public class McqProgressTracker : Control
 
     private bool isGridMode = false;
 
+    // Current-question ring that glides from the previous question to the new one.
+    private int ringIndex = 0;
+    private RectangleF ringFrom;
+    private float ringProgress = 1f;
+
     // Shared fonts: created once instead of on every paint (each paint used to allocate one per box).
     private static readonly Font SummaryFont = new("Segoe UI", 9.5f, FontStyle.Bold);
     private static readonly Font LegendFont = new("Segoe UI", 9.5f, FontStyle.Regular);
@@ -88,7 +97,7 @@ public class McqProgressTracker : Control
     // Color palette matching requirements
     public static readonly Color ColorAnswered = Color.FromArgb(34, 160, 80);        // Vibrant Green
     public static readonly Color ColorAnsweredBorder = Color.FromArgb(24, 130, 60);
-    public static readonly Color ColorCurrent = Color.FromArgb(35, 75, 140);          // ExamPro Blue
+    public static readonly Color ColorCurrent = Color.FromArgb(35, 75, 140);          // ExamCore Blue
     public static readonly Color ColorCurrentBorder = Color.FromArgb(20, 50, 105);
     public static readonly Color ColorNotVisited = Color.FromArgb(240, 243, 246);      // Clean Slate Gray
     public static readonly Color ColorNotVisitedBorder = Color.FromArgb(205, 212, 220);
@@ -98,6 +107,7 @@ public class McqProgressTracker : Control
     public static readonly Color ColorLocked = Color.FromArgb(229, 231, 235);         // Muted Gray
     public static readonly Color ColorLockedBorder = Color.FromArgb(209, 213, 219);
     public static readonly Color ColorLockedText = Color.FromArgb(156, 163, 175);
+    public static readonly Color ColorReview = Color.FromArgb(245, 158, 11);          // Amber review flag
 
     public McqProgressTracker()
     {
@@ -121,7 +131,7 @@ public class McqProgressTracker : Control
 
         animationTimer = new System.Windows.Forms.Timer
         {
-            Interval = 25 // ~40 FPS
+            Interval = 16 // target ~60 FPS; WinForms timer is UI-thread driven
         };
         animationTimer.Tick += AnimationTimer_Tick;
 
@@ -152,6 +162,13 @@ public class McqProgressTracker : Control
         if (index < 0 || index >= items.Count) return;
 
         currentQuestionIndex = index;
+        if (index != ringIndex)
+        {
+            bool canAnimate = IsHandleCreated && Visible && items[index].Bounds.Width > 0;
+            ringFrom = CurrentRingRect();
+            ringIndex = index;
+            ringProgress = canAnimate ? 0f : 1f;
+        }
 
         for (int i = 0; i < items.Count; i++)
         {
@@ -176,9 +193,10 @@ public class McqProgressTracker : Control
                 item.Status = QuestionBoxStatus.Current;
                 item.SetTargetColor(ColorCurrent);
             }
-            else if (item.Status == QuestionBoxStatus.Current)
+            else
             {
-                // Was current, now unvisited / left unanswered
+                // Not current and not answered: neutral. (SetStatus may have aimed it at the
+                // current colour using the previous current index.)
                 item.Status = QuestionBoxStatus.NotVisited;
                 item.SetTargetColor(ColorNotVisited);
             }
@@ -253,6 +271,35 @@ public class McqProgressTracker : Control
         Invalidate();
     }
 
+    public void SetMarkedForReview(int index, bool marked)
+    {
+        if (index < 0 || index >= items.Count || items[index].MarkedForReview == marked) return;
+        items[index].MarkedForReview = marked;
+        if (!IsHandleCreated) items[index].MarkProgress = marked ? 1f : 0f;
+        StartAnimation();
+        Invalidate();
+    }
+
+    public bool IsMarkedForReview(int index) => index >= 0 && index < items.Count && items[index].MarkedForReview;
+
+    private int MarkedCount
+    {
+        get { int n = 0; foreach (var i in items) if (i.MarkedForReview) n++; return n; }
+    }
+
+    private RectangleF CurrentRingRect()
+    {
+        if (ringIndex < 0 || ringIndex >= items.Count) return RectangleF.Empty;
+        var target = items[ringIndex].Bounds;
+        if (ringProgress >= 1f || ringFrom.Width <= 0) return target;
+        float t = 1f - (float)Math.Pow(1f - ringProgress, 3); // ease-out cubic
+        return new RectangleF(
+            ringFrom.X + (target.X - ringFrom.X) * t,
+            ringFrom.Y + (target.Y - ringFrom.Y) * t,
+            ringFrom.Width + (target.Width - ringFrom.Width) * t,
+            ringFrom.Height + (target.Height - ringFrom.Height) * t);
+    }
+
     public QuestionBoxStatus GetStatus(int index)
     {
         if (index >= 0 && index < items.Count)
@@ -291,13 +338,29 @@ public class McqProgressTracker : Control
     {
         bool stillAnimating = false;
 
+        if (ringProgress < 1f)
+        {
+            ringProgress = Math.Min(1f, ringProgress + 0.09f);
+            stillAnimating = true;
+        }
+
         foreach (var item in items)
         {
+            float markTarget = item.MarkedForReview ? 1f : 0f;
+            if (Math.Abs(item.MarkProgress - markTarget) > 0.001f)
+            {
+                item.MarkProgress = markTarget > item.MarkProgress
+                    ? Math.Min(1f, item.MarkProgress + 0.12f)
+                    : Math.Max(0f, item.MarkProgress - 0.15f);
+                stillAnimating = true;
+            }
+
             // Color transition
             if (item.ColorProgress < 1.0f)
             {
-                item.ColorProgress = Math.Min(1.0f, item.ColorProgress + 0.12f);
-                item.CurrentColor = InterpolateColor(item.PreviousColor, item.TargetColor, item.ColorProgress);
+                item.ColorProgress = Math.Min(1.0f, item.ColorProgress + 0.08f);
+                float colorEase = item.ColorProgress * item.ColorProgress * (3f - 2f * item.ColorProgress); // smoothstep
+                item.CurrentColor = InterpolateColor(item.PreviousColor, item.TargetColor, colorEase);
                 stillAnimating = true;
             }
 
@@ -317,12 +380,12 @@ public class McqProgressTracker : Control
             // Hover fade
             if (item.IsHovered && item.HoverProgress < 1.0f)
             {
-                item.HoverProgress = Math.Min(1.0f, item.HoverProgress + 0.18f);
+                item.HoverProgress = Math.Min(1.0f, item.HoverProgress + 0.10f);
                 stillAnimating = true;
             }
             else if (!item.IsHovered && item.HoverProgress > 0.0f)
             {
-                item.HoverProgress = Math.Max(0.0f, item.HoverProgress - 0.18f);
+                item.HoverProgress = Math.Max(0.0f, item.HoverProgress - 0.10f);
                 stillAnimating = true;
             }
         }
@@ -375,6 +438,8 @@ public class McqProgressTracker : Control
         {
             PreferredHeightChanged?.Invoke(this, EventArgs.Empty);
         }
+
+        ringProgress = 1f; // boxes moved: snap the ring instead of animating across a relayout
 
         float topSummaryHeight = 32f;
         float gapSummaryToBoxes = 10f;
@@ -446,6 +511,16 @@ public class McqProgressTracker : Control
             DrawQuestionBox(g, item);
         }
 
+        // Current question: a ring that glides between boxes when the question changes.
+        var ring = CurrentRingRect();
+        if (ring.Width > 0)
+        {
+            ring.Inflate(4f, 4f);
+            using var ringPath = CreateRoundedRectanglePath(ring, 10f);
+            using var ringPen = new Pen(Color.FromArgb(200, ColorCurrent), 2f);
+            g.DrawPath(ringPen, ringPath);
+        }
+
         // 3. DRAW LEGEND (Below Tracker)
         DrawLegendBar(g, width);
     }
@@ -461,6 +536,7 @@ public class McqProgressTracker : Control
         string answeredText = $"Answered: {answeredCount} / {totalQuestions}";
         string unansweredText = $"Unanswered: {unansweredCount}";
         string currentText = $"Current Question: {currentDisplayNum} / {totalQuestions}";
+        string reviewText = $"For review: {MarkedCount}";
 
         var font = SummaryFont;
 
@@ -468,14 +544,16 @@ public class McqProgressTracker : Control
         SizeF sizeA = g.MeasureString(answeredText, font);
         SizeF sizeU = g.MeasureString(unansweredText, font);
         SizeF sizeC = g.MeasureString(currentText, font);
+        SizeF sizeR = g.MeasureString(reviewText, font);
 
         float cardPadX = 14f;
         float cardWidthA = sizeA.Width + cardPadX * 2 + 16f;
         float cardWidthU = sizeU.Width + cardPadX * 2 + 16f;
         float cardWidthC = sizeC.Width + cardPadX * 2 + 16f;
+        float cardWidthR = sizeR.Width + cardPadX * 2 + 16f;
 
         float gap = 12f;
-        float totalCardsWidth = cardWidthA + cardWidthU + cardWidthC + gap * 2;
+        float totalCardsWidth = cardWidthA + cardWidthU + cardWidthC + cardWidthR + gap * 3;
         float startX = Math.Max(16f, (width - totalCardsWidth) / 2f);
 
         // Card 1: Answered
@@ -489,6 +567,10 @@ public class McqProgressTracker : Control
         // Card 3: Current Question
         var rectC = new RectangleF(rectU.Right + gap, barY, cardWidthC, barHeight);
         DrawBadgeCard(g, rectC, Color.FromArgb(238, 245, 255), Color.FromArgb(185, 210, 248), Color.FromArgb(25, 65, 130), ColorCurrent, currentText, font);
+
+        // Card 4: Marked for review
+        var rectR = new RectangleF(rectC.Right + gap, barY, cardWidthR, barHeight);
+        DrawBadgeCard(g, rectR, Color.FromArgb(255, 251, 235), Color.FromArgb(252, 211, 77), Color.FromArgb(146, 64, 14), ColorReview, reviewText, font);
     }
 
     private static void DrawBadgeCard(Graphics g, RectangleF rect, Color bg, Color border, Color textColor, Color dotColor, string text, Font font)
@@ -552,7 +634,10 @@ public class McqProgressTracker : Control
         // Determine background and border colors
         Color fillColor = item.CurrentColor;
         Color borderColor = GetBorderColor(item.Status);
-        Color textColor = GetTextColor(item.Status);
+        // Text follows the fill as it fades (white on dark fills, dark on light ones), so the
+        // number never disappears into a half-faded background.
+        Color textColor = item.Status == QuestionBoxStatus.Locked ? ColorLockedText
+            : item.CurrentColor.GetBrightness() < 0.62f ? Color.White : ColorNotVisitedText;
 
         // Subtle hover brightness lift
         if (item.HoverProgress > 0.0f && item.Status != QuestionBoxStatus.TimeExpired && item.Status != QuestionBoxStatus.Locked)
@@ -572,19 +657,6 @@ public class McqProgressTracker : Control
             g.DrawPath(borderPen, boxPath);
         }
 
-        // If this question is currently displayed and already answered or expired:
-        // Draw an outer high-contrast indicator ring to mark it as the currently viewed question
-        if (item.Index == currentQuestionIndex && item.Status != QuestionBoxStatus.Current)
-        {
-            var ringRect = RectangleF.Inflate(bounds, 3.5f, 3.5f);
-            using var ringPath = CreateRoundedRectanglePath(ringRect, 9f);
-            using var ringPen = new Pen(Color.FromArgb(180, ColorCurrent), 2f)
-            {
-                DashStyle = DashStyle.Solid
-            };
-            g.DrawPath(ringPen, ringPath);
-        }
-
         // Number Text
         var font = bounds.Width > 40 ? NumberFontLarge : NumberFontSmall;
         using (var textBrush = new SolidBrush(textColor))
@@ -595,6 +667,17 @@ public class McqProgressTracker : Control
         })
         {
             g.DrawString(item.QuestionNumber.ToString(), font, textBrush, bounds, sf);
+        }
+
+        // Review flag: amber dot on the top-right corner, scales in/out.
+        if (item.MarkProgress > 0.01f)
+        {
+            float r = 5.5f * item.MarkProgress;
+            var dot = new RectangleF(bounds.Right - 2f - r, bounds.Top + 2f - r, r * 2f, r * 2f);
+            using var dotBrush = new SolidBrush(ColorReview);
+            using var dotPen = new Pen(Color.White, 1.6f);
+            g.FillEllipse(dotBrush, dot);
+            g.DrawEllipse(dotPen, dot);
         }
 
         g.Restore(state);
@@ -619,7 +702,8 @@ public class McqProgressTracker : Control
             (ColorCurrent, "Current"),
             (ColorNotVisited, "Not Visited"),
             (ColorExpired, "Time Expired"),
-            (ColorLocked, "Locked")
+            (ColorLocked, "Locked"),
+            (ColorReview, "Marked for review")
         };
 
         var font = LegendFont;
@@ -636,7 +720,7 @@ public class McqProgressTracker : Control
             itemWidths[i] = dotSize + 6f + size.Width;
             totalWidth += itemWidths[i];
             if (i < legendItems.Length - 1)
-                totalWidth += 24f; // spacing between items
+                totalWidth += 20f; // spacing between items
         }
 
         float startX = Math.Max(16f, (width - totalWidth) / 2f);
@@ -668,8 +752,8 @@ public class McqProgressTracker : Control
             // Separator |
             if (i < legendItems.Length - 1)
             {
-                g.DrawString("|", font, sepBrush, currentX + 8f, legendY);
-                currentX += 24f;
+                g.DrawString("|", font, sepBrush, currentX + 6f, legendY);
+                currentX += 20f;
             }
         }
     }
@@ -782,7 +866,7 @@ public class McqProgressTracker : Control
                 else if (item.Status == QuestionBoxStatus.Answered)
                 {
                     Cursor = Cursors.Hand;
-                    ShowToolTip($"Question {item.QuestionNumber} - Answered & Saved (Click to view)");
+                    ShowToolTip($"Question {item.QuestionNumber} - Answered & Saved{(item.MarkedForReview ? ", marked for review" : "")} (Click to view)");
                 }
                 else if (item.Status == QuestionBoxStatus.Current)
                 {
