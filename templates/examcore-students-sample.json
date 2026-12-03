@@ -1,0 +1,82 @@
+[
+  {
+    "RollNumber": "CS2026101",
+    "FullName": "Ayesha Khan",
+    "Email": "ayesha.khan@example.edu",
+    "Class": "4",
+    "Department": "Computer Science",
+    "Status": "Active"
+  },
+  {
+    "RollNumber": "CS2026102",
+    "FullName": "Bilal Ahmed",
+    "Email": "bilal.ahmed@example.edu",
+    "Class": "4",
+    "Department": "Computer Science",
+    "Status": "Active"
+  },
+  {
+    "RollNumber": "SE2026103",
+    "FullName": "Fatima Noor",
+    "Email": "fatima.noor@example.edu",
+    "Class": "2",
+    "Department": "Software Engineering",
+    "Status": "Active"
+  },
+  {
+    "RollNumber": "SE2026104",
+    "FullName": "Hamza Ali",
+    "Email": "",
+    "Class": "2",
+    "Department": "Software Engineering",
+    "Status": "Active"
+  },
+  {
+    "RollNumber": "IT2026105",
+    "FullName": "Zainab Hussain",
+    "Email": "zainab.hussain@example.edu",
+    "Class": "6",
+    "Department": "Information Technology",
+    "Status": "Active"
+  },
+  {
+    "RollNumber": "IT2026106",
+    "FullName": "Usman Tariq",
+    "Email": "usman.tariq@example.edu",
+    "Class": "6",
+    "Department": "Information Technology",
+    "Status": "Inactive"
+  },
+  {
+    "RollNumber": "CS2026107",
+    "FullName": "Maryam Iqbal",
+    "Email": "maryam.iqbal@example.edu",
+    "Class": "4",
+    "Department": "Computer Science",
+    "Status": "Active"
+  },
+  {
+    "RollNumber": "CS2026108",
+    "FullName": "Ahmed Raza",
+    "Email": "ahmed.raza@example.edu",
+    "Class": "4",
+    "Department": "Computer Science",
+    "Status": "Active"
+  },
+  {
+    "RollNumber": "SE2026109",
+    "FullName": "Hira Saleem",
+    "Email": "hira.saleem@example.edu",
+    "Class": "2",
+    "Department": "Software Engineering",
+    "Status": "Active"
+  },
+  {
+    "RollNumber": "IT2026110",
+    "FullName": "Omar Farooq",
+    "Email": "omar.farooq@example.edu",
+    "Class": "6",
+    "Department": "Information Technology",
+    "Status": "Active"
+  }
+]

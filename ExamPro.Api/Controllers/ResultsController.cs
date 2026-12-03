@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ExamPro.Api.Controllers;
 
-[Route("api/results"), AdminOnly]
+[Route("api/results")]
 public class ResultsController(ExamDbContext db, AuditService audit) : ApiControllerBase
 {
     // Member-initialised (not a positional record) so EF Core can translate filters applied after the projection.
@@ -31,7 +31,13 @@ public class ResultsController(ExamDbContext db, AuditService audit) : ApiContro
     }
 
     [HttpGet]
-    public async Task<IEnumerable<ResultDto>> Get([FromQuery] int? examId = null, [FromQuery] bool includeVoided = false)
+    public async Task<IEnumerable<ResultDto>> Get(
+        [FromQuery] int? examId = null,
+        [FromQuery] bool includeVoided = false,
+        [FromQuery] string? rollNumber = null,
+        [FromQuery] string? search = null,
+        [FromQuery] DateTime? fromUtc = null,
+        [FromQuery] DateTime? toUtc = null)
     {
         // Make sure attempts whose time ran out show their final result.
         await SessionGrader.FinalizeExpiredAsync(db);
@@ -39,6 +45,15 @@ public class ResultsController(ExamDbContext db, AuditService audit) : ApiContro
         var query = Query(db);
         if (examId.HasValue) query = query.Where(r => r.ExamId == examId.Value);
         if (!includeVoided) query = query.Where(r => r.Status != SessionStatus.Voided);
+        if (!string.IsNullOrWhiteSpace(rollNumber)) query = query.Where(r => r.RollNumber == rollNumber.Trim());
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(r => r.StudentName.Contains(term) || r.RollNumber.Contains(term) || r.ExamTitle.Contains(term));
+        }
+        // Date filters apply to when the attempt started.
+        if (fromUtc.HasValue) query = query.Where(r => r.StartedAtUtc >= fromUtc.Value);
+        if (toUtc.HasValue) query = query.Where(r => r.StartedAtUtc < toUtc.Value);
 
         return Finish(await query.OrderByDescending(r => r.SessionId).ToListAsync());
     }
@@ -56,7 +71,7 @@ public class ResultsController(ExamDbContext db, AuditService audit) : ApiContro
 
         var previous = session.Status;
         session.Status = SessionStatus.Voided;
-        session.AccessToken = ""; // any open exam window for this attempt can no longer save or submit
+        // A voided attempt is no longer InProgress, so an open exam window can no longer save or submit.
         audit.Record("Result.Void", $"Session #{session.Id} (was {previous}), exam #{session.ExamId}, student #{session.StudentId}");
         await db.SaveChangesAsync();
         return NoContent();
@@ -68,7 +83,7 @@ public class ResultsController(ExamDbContext db, AuditService audit) : ApiContro
         join st in db.Students on s.StudentId equals st.Id
         select new ResultRow
         {
-            SessionId = s.Id, ExamId = e.Id, ExamTitle = e.Title,
+            SessionId = s.Id, ExamId = e.Id, ExamTitle = e.DeletedAtUtc == null ? e.Title : e.Title + " (deleted)",
             StudentId = st.Id, StudentName = st.FullName, RollNumber = st.RollNumber,
             Status = s.Status, StartedAtUtc = s.StartedAtUtc, SubmittedAtUtc = s.SubmittedAtUtc,
             CorrectAnswers = s.CorrectAnswers, TotalQuestions = s.TotalQuestions, Score = s.Score,

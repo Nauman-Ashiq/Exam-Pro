@@ -81,7 +81,10 @@ public class McqProgressTracker : Control
     public event EventHandler<int>? QuestionClicked;
     public event EventHandler? PreferredHeightChanged;
 
-    private bool isGridMode = false;
+    // Question numbers are laid out in horizontal rows across the full width (wrapping onto as few
+    // rows as needed, balanced so rows are equally long). The control's preferred height follows.
+    private int rowCount = 1;
+    private int preferredHeight = 138;
 
     // Current-question ring that glides from the previous question to the new one.
     private int ringIndex = 0;
@@ -407,12 +410,16 @@ public class McqProgressTracker : Control
         return Color.FromArgb(r, g, b);
     }
 
-    public int GetPreferredHeight()
-    {
-        // In horizontal layout: Top Summary (32) + Gap (10) + Boxes (44) + Gap (10) + Legend (24) + padding(16) = 136px
-        // In 5x4 Grid layout: Top Summary (32) + Gap (10) + 4 rows of boxes (4 * 40 + 3 * 8 = 184) + Gap (10) + Legend (24) + padding(16) = 276px
-        return isGridMode ? 276 : 138;
-    }
+    /// <summary>Height needed to show the summary, every question number and the legend.</summary>
+    public int GetPreferredHeight() => preferredHeight;
+
+    /// <summary>Number of horizontal rows the question numbers currently use.</summary>
+    public int RowCount => rowCount;
+
+    // Layout constants (pixels).
+    private const float TopSummaryHeight = 32f, GapSummaryToBoxes = 10f, BoxesTop = 8f + TopSummaryHeight + GapSummaryToBoxes;
+    private const float MinBox = 34f, MaxBox = 46f, BoxSpacing = 8f, RowSpacing = 8f, SidePadding = 16f;
+    private const float LegendBlock = 12f + 24f + 8f; // gap + legend line + bottom padding
 
     protected override void OnResize(EventArgs e)
     {
@@ -422,73 +429,40 @@ public class McqProgressTracker : Control
 
     private void RecalculateLayout()
     {
-        if (items.Count == 0 || ClientSize.Width <= 0 || ClientSize.Height <= 0)
+        if (items.Count == 0 || ClientSize.Width <= 0)
             return;
 
-        int width = ClientSize.Width;
         int count = items.Count;
+        float available = Math.Max(MinBox, ClientSize.Width - 2 * SidePadding);
 
-        // Check if horizontal layout fits comfortably
-        // 20 boxes with min size 34px and gap 6px = 20 * 34 + 19 * 6 = 794px + padding 30 = ~824px
-        float minHorizontalWidth = count * 36f + (count - 1) * 6f + 32f;
-        bool previousGridMode = isGridMode;
-        isGridMode = width < minHorizontalWidth;
+        // As many boxes per row as fit at the minimum size, then balance the rows
+        // (e.g. 50 questions on a wide screen: 2 rows of 25, never 48 + 2).
+        int fit = Math.Max(1, (int)((available + BoxSpacing) / (MinBox + BoxSpacing)));
+        int rows = (int)Math.Ceiling(count / (double)fit);
+        int perRow = (int)Math.Ceiling(count / (double)rows);
 
-        if (previousGridMode != isGridMode)
+        float boxWidth = Math.Clamp((available - (perRow - 1) * BoxSpacing) / perRow, MinBox, MaxBox);
+        float boxHeight = Math.Min(boxWidth, 40f);
+        float rowWidth = perRow * boxWidth + (perRow - 1) * BoxSpacing;
+        float startX = Math.Max(SidePadding, (ClientSize.Width - rowWidth) / 2f);
+
+        for (int i = 0; i < count; i++)
         {
-            PreferredHeightChanged?.Invoke(this, EventArgs.Empty);
+            int row = i / perRow, col = i % perRow;
+            items[i].Bounds = new RectangleF(
+                startX + col * (boxWidth + BoxSpacing),
+                BoxesTop + row * (boxHeight + RowSpacing),
+                boxWidth, boxHeight);
         }
 
         ringProgress = 1f; // boxes moved: snap the ring instead of animating across a relayout
 
-        float topSummaryHeight = 32f;
-        float gapSummaryToBoxes = 10f;
-        float startY = 8f + topSummaryHeight + gapSummaryToBoxes;
-
-        if (!isGridMode)
+        int newHeight = (int)Math.Ceiling(BoxesTop + rows * boxHeight + (rows - 1) * RowSpacing + LegendBlock);
+        rowCount = rows;
+        if (newHeight != preferredHeight)
         {
-            // SINGLE HORIZONTAL ROW (1 .. 20)
-            float availableWidth = width - 32f;
-            float spacing = 8f;
-            float totalSpacings = (count - 1) * spacing;
-            float boxWidth = (availableWidth - totalSpacings) / count;
-
-            boxWidth = Math.Clamp(boxWidth, 34f, 48f);
-            float boxHeight = boxWidth;
-
-            float totalBoxesWidth = count * boxWidth + (count - 1) * spacing;
-            float startX = Math.Max(16f, (width - totalBoxesWidth) / 2f);
-
-            for (int i = 0; i < count; i++)
-            {
-                float x = startX + i * (boxWidth + spacing);
-                items[i].Bounds = new RectangleF(x, startY, boxWidth, boxHeight);
-            }
-        }
-        else
-        {
-            // COMPACT GRID: 5 columns × 4 rows (or dynamic grid)
-            int cols = 5;
-            int rows = (int)Math.Ceiling((double)count / cols);
-
-            float boxWidth = 44f;
-            float boxHeight = 40f;
-            float spacingX = 14f;
-            float spacingY = 8f;
-
-            float totalGridWidth = cols * boxWidth + (cols - 1) * spacingX;
-            float startX = Math.Max(16f, (width - totalGridWidth) / 2f);
-
-            for (int i = 0; i < count; i++)
-            {
-                int col = i % cols;
-                int row = i / cols;
-
-                float x = startX + col * (boxWidth + spacingX);
-                float y = startY + row * (boxHeight + spacingY);
-
-                items[i].Bounds = new RectangleF(x, y, boxWidth, boxHeight);
-            }
+            preferredHeight = newHeight;
+            PreferredHeightChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 

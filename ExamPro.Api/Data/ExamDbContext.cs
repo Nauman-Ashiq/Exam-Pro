@@ -14,14 +14,18 @@ public class ExamDbContext(DbContextOptions<ExamDbContext> options)
     public DbSet<ExamSessionQuestion> ExamSessionQuestions => Set<ExamSessionQuestion>();
     public DbSet<StudentAnswer> StudentAnswers => Set<StudentAnswer>();
     public DbSet<Admin> Admins => Set<Admin>();
-    public DbSet<AdminToken> AdminTokens => Set<AdminToken>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<ImportBatch> ImportBatches => Set<ImportBatch>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<Student>()
-            .HasIndex(x => x.RollNumber)
-            .IsUnique();
+        modelBuilder.Entity<Student>(e =>
+        {
+            e.HasIndex(x => x.RollNumber).IsUnique();
+            e.Property(x => x.Email).HasMaxLength(200).HasDefaultValue("");
+            // Not unique in SQL: existing rows all have "" (uniqueness of non-empty emails is checked in code).
+            e.HasIndex(x => x.Email);
+        });
 
         modelBuilder.Entity<ExamSessionQuestion>()
             .HasIndex(x => new { x.ExamSessionId, x.QuestionId })
@@ -40,6 +44,10 @@ public class ExamDbContext(DbContextOptions<ExamDbContext> options)
             .HasMaxLength(20)
             .HasDefaultValue("Basic");
 
+        modelBuilder.Entity<Question>()
+            .Property(x => x.Explanation)
+            .HasDefaultValue("");
+
         modelBuilder.Entity<Exam>(e =>
         {
             e.Property(x => x.MarksPerQuestion).HasPrecision(18, 2);
@@ -47,13 +55,12 @@ public class ExamDbContext(DbContextOptions<ExamDbContext> options)
             e.Property(x => x.Subject).HasMaxLength(100).HasDefaultValue("");
             e.Property(x => x.AccessCode).HasMaxLength(12).HasDefaultValue("");
             e.HasIndex(x => x.AccessCode);
+            e.Property(x => x.Difficulty).HasMaxLength(20).HasDefaultValue("");
         });
 
         modelBuilder.Entity<ExamSession>(e =>
         {
             e.Property(x => x.Score).HasPrecision(18, 2);
-            e.Property(x => x.AccessToken).HasMaxLength(64).HasDefaultValue("");
-            e.HasIndex(x => x.AccessToken);
             // Not unique: older databases may already hold repeat attempts.
             // One attempt per student per exam is enforced when starting.
             e.HasIndex(x => new { x.ExamId, x.StudentId });
@@ -69,17 +76,17 @@ public class ExamDbContext(DbContextOptions<ExamDbContext> options)
             e.Property(x => x.Role).HasMaxLength(50).HasDefaultValue("Administrator");
         });
 
-        modelBuilder.Entity<AdminToken>(e =>
+        modelBuilder.Entity<ImportBatch>(e =>
         {
-            // Token holds the SHA-256 hex hash of the bearer token, never the token itself.
-            e.Property(x => x.Token).HasMaxLength(64);
-            e.HasIndex(x => x.Token).IsUnique();
-            e.HasIndex(x => x.AdminId);
-            e.HasIndex(x => x.ExpiresAtUtc);
-            e.HasOne<Admin>()
-                .WithMany()
-                .HasForeignKey(x => x.AdminId)
-                .OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Actor).HasMaxLength(100);
+            e.Property(x => x.EntityType).HasMaxLength(30);
+            e.Property(x => x.FileName).HasMaxLength(260);
+            e.Property(x => x.FileType).HasMaxLength(10);
+            e.Property(x => x.FileHash).HasMaxLength(64);
+            e.Property(x => x.Status).HasMaxLength(30);
+            e.Property(x => x.Message).HasMaxLength(500);
+            e.HasIndex(x => x.AtUtc);
+            e.HasIndex(x => new { x.EntityType, x.FileHash });
         });
 
         modelBuilder.Entity<AuditLog>(e =>

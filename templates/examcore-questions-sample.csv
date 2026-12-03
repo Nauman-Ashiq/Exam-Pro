@@ -1,0 +1,21 @@
+﻿QuestionText,OptionA,OptionB,OptionC,OptionD,CorrectAnswer,Subject,Category,Difficulty,Explanation
+Which keyword declares a compile-time constant in C#?,static,const,readonly,var,B,C# Programming,Basics,Basic,const values are fixed at compile time; readonly is set at run time.
+Which collection type guarantees unique elements?,List<T>,Queue<T>,HashSet<T>,Stack<T>,C,C# Programming,Collections,Intermediate,HashSet<T> ignores duplicate additions.
+What does the 'await' keyword do?,Blocks the thread,Pauses the method until the task completes without blocking the thread,Starts a new thread,Cancels a task,B,C# Programming,Async,Intermediate,
+Which SQL clause filters groups after aggregation?,WHERE,ORDER BY,HAVING,GROUP BY,C,SQL and Advanced DBMS,Queries,Basic,HAVING filters groups; WHERE filters rows before grouping.
+Which normal form removes transitive dependencies?,1NF,2NF,3NF,BCNF,C,Database Management Systems,Normalization,Intermediate,
+What does ACID stand for in databases?,"Atomicity, Consistency, Isolation, Durability","Access, Control, Integrity, Data","Availability, Consistency, Isolation, Distribution","Atomicity, Concurrency, Integrity, Durability",A,Database Management Systems,Transactions,Basic,
+Which layer of the OSI model handles routing?,Data link,Network,Transport,Session,B,Computer Networks,OSI model,Basic,"Routers work at layer 3, the network layer."
+Which protocol resolves IP addresses to MAC addresses?,DNS,DHCP,ARP,ICMP,C,Computer Networks,Protocols,Intermediate,
+What is the default port for HTTPS?,80,21,443,8080,C,Computer Networks,Protocols,Basic,
+Which scheduling algorithm can cause starvation?,Round robin,First come first served,Shortest job first,None of these,C,Operating Systems,Scheduling,Intermediate,Long jobs may wait forever if short jobs keep arriving.
+What is thrashing?,Excessive paging that slows the system,A disk failure,A CPU overheating condition,A deadlock,A,Operating Systems,Memory,Advanced,
+Which HTML element is used for the largest heading?,<head>,<h6>,<h1>,<header>,C,Web Development,HTML,Basic,
+Which HTTP status code means 'Not Found'?,200,301,404,500,C,Web Development,HTTP,Basic,
+Which CSS property changes the text colour?,font-color,color,text-color,foreground,B,Web Development,CSS,Basic,
+What does phishing try to obtain?,Hardware,Sensitive information such as passwords,Network bandwidth,Disk space,B,Cybersecurity,Social engineering,Basic,
+Which of these is an asymmetric encryption algorithm?,AES,DES,RSA,RC4,C,Cybersecurity,Cryptography,Intermediate,
+Which SDLC model is iterative and incremental?,Waterfall,Agile,V-model,Big bang,B,Software Engineering,Process models,Basic,
+What does a unit test check?,The whole system,A single unit of code in isolation,User interface design,Network speed,B,Software Engineering,Testing,Basic,
+Which number system uses base 16?,Binary,Octal,Decimal,Hexadecimal,D,Computer Fundamentals,Number systems,Basic,
+Which loop always runs at least once?,for,while,do-while,foreach,C,Programming Fundamentals,Loops,Basic,The condition of a do-while loop is checked after the body runs.

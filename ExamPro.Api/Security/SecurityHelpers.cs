@@ -37,14 +37,9 @@ public static class PasswordHasher
     }
 }
 
-/// <summary>Random bearer tokens. Only the SHA-256 hash of a token is stored in the database.</summary>
-public static class TokenHelper
+/// <summary>Exam access codes announced by the invigilator.</summary>
+public static class AccessCodeHelper
 {
-    public static string NewToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
-
-    public static string HashToken(string token) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
-
     // Short, easy-to-read exam access code (no 0/O/1/I to avoid confusion when announced).
     public static string NewAccessCode(int length = 6)
     {

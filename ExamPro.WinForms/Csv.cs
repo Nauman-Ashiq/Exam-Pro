@@ -8,12 +8,16 @@ namespace ExamPro.WinForms;
 /// <summary>Minimal RFC 4180 CSV reader/writer (quoted fields, embedded commas, quotes and newlines).</summary>
 public static class Csv
 {
-    public static List<string[]> Parse(string text)
+    public static List<string[]> Parse(string text) => ParseWithLines(text).Select(r => r.Cells).ToList();
+
+    /// <summary>Parses CSV and keeps the line number each record starts on (1-based), for error messages.</summary>
+    public static List<(int Line, string[] Cells)> ParseWithLines(string text)
     {
-        var rows = new List<string[]>();
+        var rows = new List<(int, string[])>();
         var row = new List<string>();
         var field = new StringBuilder();
         bool inQuotes = false;
+        int line = 1, recordStart = 1;
 
         if (text.Length > 0 && text[0] == '﻿') text = text[1..];
 
@@ -28,7 +32,11 @@ public static class Csv
                     if (i + 1 < text.Length && text[i + 1] == '"') { field.Append('"'); i++; }
                     else inQuotes = false;
                 }
-                else field.Append(c);
+                else
+                {
+                    if (c == '\n') line++;
+                    if (c != '\r') field.Append(c);
+                }
                 continue;
             }
 
@@ -46,8 +54,10 @@ public static class Csv
                 case '\n':
                     row.Add(field.ToString());
                     field.Clear();
-                    AddRow(rows, row);
+                    AddRow(rows, recordStart, row);
                     row = new List<string>();
+                    line++;
+                    recordStart = line;
                     break;
                 default:
                     field.Append(c);
@@ -58,17 +68,17 @@ public static class Csv
         if (field.Length > 0 || row.Count > 0)
         {
             row.Add(field.ToString());
-            AddRow(rows, row);
+            AddRow(rows, recordStart, row);
         }
 
         return rows;
     }
 
-    private static void AddRow(List<string[]> rows, List<string> row)
+    private static void AddRow(List<(int, string[])> rows, int line, List<string> row)
     {
         // Skip completely empty lines.
         if (row.All(string.IsNullOrWhiteSpace)) return;
-        rows.Add(row.ToArray());
+        rows.Add((line, row.ToArray()));
     }
 
     public static string Escape(string? value)
