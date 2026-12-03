@@ -1,0 +1,76 @@
+﻿STUDENT IMPORT SUMMARY
+============================================================
+  BS_Challan_Students_2023_Batch.xlsx: 18 row(s); columns used: Roll Number, Name, Course -> Department; not stored (no matching field): Sr. No., Father Name
+  BS_Challan_Students_2024_Batch.xlsx: 48 row(s); columns used: Roll Number, Name, Course -> Department; not stored (no matching field): Sr. No., Father Name
+  BS_Challan_Students_2025_Batch.xlsx: 365 row(s); columns used: Roll Number, Name, Course -> Department; not stored (no matching field): Sr. No., Father Name
+  BS_Roll_Numbers_Fall_2026 (1).xlsx: 366 row(s); columns used: Roll Number, Name, Course -> Department; not stored (no matching field): Sr. No., Father Name
+  BS_Roll_Numbers_Fall_2026.xlsx: 366 row(s); columns used: Roll Number, Name, Course -> Department; not stored (no matching field): Sr. No., Father Name
+  24011504.xlsx: 47 row(s); columns used: Roll Number, Name
+
+Total records found in source files ........  1,210
+Successfully imported students .............    795
+Students already present in the database ...      0
+Duplicate records skipped (same student) ...    411
+Invalid or incomplete records skipped ......      0
+Conflicting records skipped (reported) .....      2  (1 roll number(s))
+Excluded (24011504-021) ........      2  occurrence(s), not imported
+Total students now registered ..............    796
+Roll number format checked ................ 99999999-999 (9 = digit)
+Import History entry ...................... #1 (Completed)
+
+CONFLICTS (same roll number, different names - not imported; please decide):
+  24011504-010: "MUHAMMAD HUMAYUN NADEEM" (BS_Challan_Students_2024_Batch.xlsx row 10)  vs  "M Humayun Nadeem" (24011504.xlsx row 9)
+
+EXCLUDED:
+  24011504-021 "MUHAMMAD NAUMAN" (BS_Challan_Students_2024_Batch.xlsx row 21)
+  24011504-021 "Muhammad Nauman" (24011504.xlsx row 20)
+
+SAME STUDENT, NAME WRITTEN IN DIFFERENT LETTER CASE (45) - kept the first spelling in file order:
+  24011504-002: kept "ASIM MAJEED" (also seen: "Asim Majeed")
+  24011504-003: kept "ZAHRA FIRDOUS" (also seen: "Zahra Firdous")
+  24011504-004: kept "HUSSAIN SAJJAD" (also seen: "Hussain Sajjad")
+  24011504-005: kept "HASEEB UR REHMAN" (also seen: "Haseeb Ur Rehman")
+  24011504-007: kept "AMAN ALI" (also seen: "Aman Ali")
+  24011504-008: kept "HAROON SHAHID" (also seen: "Haroon Shahid")
+  24011504-009: kept "MUHAMMAD AMAN" (also seen: "Muhammad Aman")
+  24011504-011: kept "SHAHZAIB SHAHZAD" (also seen: "Shahzaib Shahzad")
+  24011504-012: kept "SANA MUSTAFA" (also seen: "Sana Mustafa")
+  24011504-013: kept "RAFAY UR REHMAN" (also seen: "Rafay Ur Rehman")
+  24011504-014: kept "ALI HASSAN" (also seen: "Ali Hassan")
+  24011504-015: kept "SHAZAL ZIA" (also seen: "Shazal Zia")
+  24011504-016: kept "MUHAMMAD HASSAN JAVED RANJHA" (also seen: "Muhammad Hassan Javed Ranjha")
+  24011504-017: kept "TANZIL UR REHMAN" (also seen: "Tanzil Ur Rehman")
+  24011504-018: kept "MUHAMMAD SUFYAN ZAFAR" (also seen: "Muhammad Sufyan Zafar")
+  24011504-019: kept "AMEER HAMZA" (also seen: "Ameer Hamza")
+  24011504-020: kept "MUHAMMAD ZAAMIN ABBAS" (also seen: "Muhammad Zaamin Abbas")
+  24011504-022: kept "MUHAMMAD AZIB UMAR" (also seen: "Muhammad Azib Umar")
+  24011504-023: kept "ALI HASSAN" (also seen: "Ali Hassan")
+  24011504-024: kept "HASNAIN HASSAN" (also seen: "Hasnain Hassan")
+  24011504-025: kept "FAWAD ELAHI" (also seen: "Fawad Elahi")
+  24011504-027: kept "MUHAMMAD SHAHBAZ HASSAN" (also seen: "Muhammad Shahbaz Hassan")
+  24011504-028: kept "NABIHA ALI" (also seen: "Nabiha Ali")
+  24011504-029: kept "KHADIJA ASIM" (also seen: "Khadija Asim")
+  24011504-030: kept "HADIQA MEHDI" (also seen: "Hadiqa Mehdi")
+  24011504-031: kept "SARA ABDUR REHMAN" (also seen: "Sara Abdur Rehman")
+  24011504-032: kept "NASEER AHMED HASHMI SHOUKAT" (also seen: "Naseer Ahmed Hashmi Shoukat")
+  24011504-033: kept "FARAZ QAISER" (also seen: "Faraz Qaiser")
+  24011504-035: kept "MUHAMMAD YOUSAF" (also seen: "Muhammad Yousaf")
+  24011504-036: kept "AHMAD ASGHAR" (also seen: "Ahmad Asghar")
+  24011504-038: kept "HAMMAD AFZAAL" (also seen: "Hammad Afzaal")
+  24011504-039: kept "INAM UL HAQ" (also seen: "Inam Ul Haq")
+  24011504-040: kept "MUHAMMAD HASEEB" (also seen: "Muhammad Haseeb")
+  24011504-041: kept "AHMED RAZA" (also seen: "Ahmed Raza")
+  24011504-042: kept "MANAL IMRAN" (also seen: "Manal Imran")
+  24011504-043: kept "MUHAMMAD HUSSAIN" (also seen: "Muhammad Hussain")
+  24011504-044: kept "MUHAMMAD HASSAN MIRZA" (also seen: "Muhammad Hassan Mirza")
+  24011504-045: kept "MAJID MEHMOOD" (also seen: "Majid Mehmood")
+  24011504-046: kept "NABEEL SHAH" (also seen: "Nabeel Shah")
+  24011504-048: kept "SAMI ULLAH" (also seen: "Sami Ullah")
+  24011504-050: kept "FAHEEM KASHIF FAHEEM" (also seen: "Faheem Kashif Faheem")
+  24011504-051: kept "MEHAK FATIMA" (also seen: "Mehak Fatima")
+  24011504-052: kept "HAMMAD AHMED" (also seen: "Hammad Ahmed")
+  24011504-053: kept "AYESHA SAFDAR" (also seen: "Ayesha Safdar")
+  24011504-054: kept "MUHAMMAD AZEEM BABAR" (also seen: "Muhammad Azeem Babar")
+
+CONFLICT RESOLVED (2026-12-02): 24011504-010 added as "MUHAMMAD HUMAYUN NADEEM" (BS Software Engineering), as chosen by the administrator.
+Total students now registered: 797 (796 from the source files + 1 earlier test record).

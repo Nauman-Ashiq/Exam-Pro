@@ -8,7 +8,8 @@ using System.Windows.Forms;
 
 namespace ExamPro.WinForms.Ui;
 
-public enum ButtonVariant { Primary, Secondary, Success, Danger, Ghost }
+/// <summary>DangerOutline: shaped like Secondary (white, 1px border) with red icon/text and a red hover, for destructive toolbar actions.</summary>
+public enum ButtonVariant { Primary, Secondary, Success, Danger, Ghost, DangerOutline }
 
 /// <summary>Flat, rounded button with hover/pressed/disabled/focus states. Still a real Button (Click, AcceptButton, PerformClick).</summary>
 public class ThemedButton : Button
@@ -105,7 +106,7 @@ public class ThemedButton : Button
         {
             var focus = RectangleF.Inflate(rect, -2.5f, -2.5f);
             using var fp = Theme.RoundedRect(focus, Theme.S(5f));
-            using var pen = new Pen(Color.FromArgb(150, variant is ButtonVariant.Secondary or ButtonVariant.Ghost ? Theme.Primary : Color.White), 1.5f);
+            using var pen = new Pen(Color.FromArgb(150, variant is ButtonVariant.DangerOutline ? Theme.Danger : variant is ButtonVariant.Secondary or ButtonVariant.Ghost ? Theme.Primary : Color.White), 1.5f);
             g.DrawPath(pen, fp);
         }
 
@@ -151,6 +152,7 @@ public class ThemedButton : Button
             ButtonVariant.Success => (pressed ? Theme.Blend(Theme.SuccessHover, Color.Black, 0.1f) : H(Theme.Success, Theme.SuccessHover), Color.Transparent, Color.White),
             ButtonVariant.Danger => (pressed ? Theme.Blend(Theme.DangerHover, Color.Black, 0.1f) : H(Theme.Danger, Theme.DangerHover), Color.Transparent, Color.White),
             ButtonVariant.Ghost => (pressed ? Theme.Border : H(Color.FromArgb(0, Theme.PrimarySoft), Theme.PrimarySoft), Color.Transparent, Theme.Primary),
+            ButtonVariant.DangerOutline => (pressed ? Theme.Blend(Theme.DangerSoft, Theme.Danger, 0.15f) : H(Theme.Surface, Theme.DangerSoft), H(Theme.BorderStrong, Theme.Danger), Theme.Danger),
             _ => (pressed ? Theme.Border : H(Theme.Surface, Theme.SurfaceAlt), H(Theme.BorderStrong, Theme.PrimarySoftBorder), Theme.Text),
         };
     }

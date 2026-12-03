@@ -47,7 +47,11 @@ dotnet run --project ExamPro.Api          # http://localhost:5000, Swagger at /s
 dotnet run --project ExamPro.WinForms     # student portal
 dotnet run --project ExamPro.WinForms -- --admin   # admin console
 ```
-The API applies pending migrations on startup. In Swagger, click **Authorize** and paste the token from `POST /api/admin/login` (no `Bearer ` prefix).
+The API applies pending migrations on startup. Swagger needs no sign-in: every endpoint can be called directly.
+
+> **Token authentication removed (2026-12-02).** Migration `RemoveTokenAuthentication` drops the `AdminTokens` table and
+> the `ExamSessions.AccessToken` column (token hashes only; no exam data). Answer/submit requests identify the attempt by
+> `sessionId` + `rollNumber`. Backup taken first: `db-backups/ExamProCurrentDb-before-token-removal-20261202.bak`.
 
 Re-running the legacy import is safe (it skips existing rows):
 ```powershell

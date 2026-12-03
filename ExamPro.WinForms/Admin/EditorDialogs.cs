@@ -148,6 +148,7 @@ public sealed class StudentEditorDialog : EditorDialog
     private readonly ThemedTextBox roll;
     private readonly ThemedTextBox department;
     private readonly ThemedTextBox semester;
+    private readonly ThemedTextBox email;
 
     public StudentEditorDialog(StudentRow? student)
         : base(student == null ? "Add student" : "Edit student",
@@ -159,11 +160,23 @@ public sealed class StudentEditorDialog : EditorDialog
             "Must be unique. Students type this exactly to sign in.");
         department = new ThemedTextBox { MaxLength = 100, Text = student?.Department ?? "" };
         semester = new ThemedTextBox { MaxLength = 20, Text = student?.Semester ?? "" };
-        AddPair("Department", department, "Semester", semester);
+        AddPair("Department", department, "Class / semester", semester);
+        email = AddField("Email", new ThemedTextBox { MaxLength = 200, Text = student?.Email ?? "", PlaceholderText = "Optional, e.g. name@example.edu" },
+            "Optional. Must be unique when given.");
     }
 
-    protected override string? ValidateInput() =>
-        Required((name, "Full name"), (roll, "Roll number"));
+    protected override string? ValidateInput()
+    {
+        var error = Required((name, "Full name"), (roll, "Roll number"));
+        if (error != null) return error;
+        var mail = email.Text.Trim();
+        if (mail.Length > 0 && (!mail.Contains('@') || mail.Contains(' ') || mail.StartsWith('@') || mail.EndsWith('@')))
+        {
+            email.HasError = true;
+            return "Enter a valid email address, or leave it empty.";
+        }
+        return null;
+    }
 
     protected override async Task SaveAsync()
     {
@@ -172,7 +185,8 @@ public sealed class StudentEditorDialog : EditorDialog
             fullName = name.Text.Trim(),
             rollNumber = roll.Text.Trim(),
             department = department.Text.Trim(),
-            semester = semester.Text.Trim()
+            semester = semester.Text.Trim(),
+            email = email.Text.Trim()
         };
 
         if (existing == null) await ApiClient.Post<StudentRow>("api/students", body);
@@ -189,6 +203,7 @@ public sealed class QuestionEditorDialog : EditorDialog
     private readonly ThemedTextBox subject;
     private readonly ThemedTextBox topic;
     private readonly ThemedComboBox difficulty;
+    private readonly ThemedTextBox explanation;
 
     public QuestionEditorDialog(QuestionRow? question, IEnumerable<string> subjects)
         : base(question == null ? "Add question" : $"Edit question #{question.Id}",
@@ -218,8 +233,10 @@ public sealed class QuestionEditorDialog : EditorDialog
         subject.TextBox.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
         subject.TextBox.AutoCompleteSource = AutoCompleteSource.CustomSource;
         subject.TextBox.AutoCompleteCustomSource.AddRange(subjects.ToArray());
-        topic = new ThemedTextBox { Text = question?.Topic ?? "" };
-        AddPair("Subject", subject, "Topic", topic);
+        topic = new ThemedTextBox { MaxLength = 100, Text = question?.Topic ?? "" };
+        AddPair("Subject", subject, "Category", topic);
+        explanation = AddField("Explanation", new ThemedTextBox(multiline: true, lines: 2) { Text = question?.Explanation ?? "" },
+            "Optional. Why the answer is correct. Administrators only; never shown to students.");
     }
 
     protected override string? ValidateInput()
@@ -227,7 +244,7 @@ public sealed class QuestionEditorDialog : EditorDialog
         var error = Required((text, "Question text"), (options[0], "Option A"), (options[1], "Option B"), (options[2], "Option C"), (options[3], "Option D"));
         if (error != null) return error;
 
-        var distinct = options.Select(o => o.Text.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var distinct = options.Select(o => o.Text.Trim()).Distinct(StringComparer.Ordinal).Count();
         return distinct < 4 ? "The four options must all be different." : null;
     }
 
@@ -243,7 +260,8 @@ public sealed class QuestionEditorDialog : EditorDialog
             correctOption = correct.SelectedItem?.ToString() ?? "A",
             subject = subject.Text.Trim(),
             topic = topic.Text.Trim(),
-            difficulty = difficulty.SelectedItem?.ToString() ?? "Basic"
+            difficulty = difficulty.SelectedItem?.ToString() ?? "Basic",
+            explanation = explanation.Text.Trim()
         };
 
         if (existing == null) await ApiClient.PostNoResult("api/questions", body);
@@ -254,13 +272,21 @@ public sealed class QuestionEditorDialog : EditorDialog
 public sealed class ExamEditorDialog : EditorDialog
 {
     private const string AllSubjects = "(All subjects)";
+    private const string OtherSet = "Other (choose subject and difficulty below)";
     private readonly ExamRow? existing;
     private readonly ThemedTextBox title;
+    private readonly ThemedComboBox questionSet;
+    private readonly Label setDescription;
     private readonly ThemedComboBox subject;
     private readonly ThemedNumeric questionCount;
     private readonly ThemedNumeric duration;
     private readonly ThemedNumeric marks;
     private readonly ThemedNumeric passing;
+    private readonly ThemedComboBox examDifficulty;
+    private readonly CheckBox opensCheck;
+    private readonly DateTimePicker opens;
+    private readonly CheckBox closesCheck;
+    private readonly DateTimePicker closes;
 
     public ExamEditorDialog(ExamRow? exam, IEnumerable<string> subjects)
         : base(exam == null ? "New exam" : "Edit exam",
@@ -270,6 +296,14 @@ public sealed class ExamEditorDialog : EditorDialog
     {
         existing = exam;
         title = AddField("Title *", new ThemedTextBox { MaxLength = 200, Text = exam?.Title ?? "" });
+
+        // Question set: the three C++ parts, or Other for any subject/difficulty combination.
+        questionSet = AddField("Question set *", new ThemedComboBox());
+        foreach (var set in QuestionSets.All) questionSet.Items.Add(set.Name);
+        questionSet.Items.Add(OtherSet);
+        setDescription = UiFactory.Paragraph("", Theme.Small, Theme.TextMuted, FieldWidth);
+        setDescription.Margin = new Padding(0, 0, 0, Theme.S(12));
+        Fields.AddRow(setDescription);
 
         subject = AddField("Question subject", new ThemedComboBox(),
             "Choose a subject to draw questions only from it, or use all subjects.");
@@ -285,9 +319,84 @@ public sealed class ExamEditorDialog : EditorDialog
         marks = new ThemedNumeric(0.5m, 100, exam?.MarksPerQuestion ?? 1, decimals: 2);
         passing = new ThemedNumeric(0, 100, exam?.PassingPercentage ?? 50, decimals: 0);
         AddPair("Marks per question *", marks, "Pass mark (%)", passing);
+
+        examDifficulty = AddField("Question difficulty", new ThemedComboBox(),
+            "Draw only questions of one difficulty, or any difficulty.");
+        examDifficulty.Items.AddRange(new object[] { "Any difficulty", "Basic", "Intermediate", "Advanced" });
+        examDifficulty.SelectedItem = string.IsNullOrEmpty(exam?.Difficulty) ? "Any difficulty" : exam.Difficulty;
+        if (examDifficulty.SelectedIndex < 0) examDifficulty.SelectedIndex = 0;
+
+        // New exams start on C++ (Fundamentals); existing exams show the set they match, or Other.
+        var current = exam == null ? QuestionSets.All[0] : QuestionSets.Match(exam.Subject, exam.Difficulty);
+        questionSet.SelectedItem = current?.Name ?? OtherSet;
+        questionSet.SelectedIndexChanged += (_, _) => ApplyQuestionSet(updateTitle: true);
+        ApplyQuestionSet(updateTitle: exam == null);
+
+        (opensCheck, opens) = Schedule("Opens at", exam?.AvailableFromUtc);
+        (closesCheck, closes) = Schedule("Closes at", exam?.AvailableUntilUtc);
+        var schedule = new TableLayoutPanel { ColumnCount = 2, RowCount = 2, AutoSize = true, Margin = new Padding(0), BackColor = Color.Transparent };
+        schedule.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        schedule.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        schedule.Controls.Add(opensCheck, 0, 0);
+        schedule.Controls.Add(closesCheck, 1, 0);
+        schedule.Controls.Add(opens, 0, 1);
+        schedule.Controls.Add(closes, 1, 1);
+        Fields.AddRow(UiFactory.FieldLabel("Availability (exam schedule)"));
+        Fields.AddRow(schedule);
+        Fields.AddRow(UiFactory.Paragraph("Students can start the exam only between these times (when ticked). A student already sitting it can always finish.",
+            Theme.Small, Theme.TextMuted, FieldWidth)).Margin = new Padding(0, 0, 0, Theme.S(12));
     }
 
-    protected override string? ValidateInput() => Required((title, "Title"));
+    private QuestionSet? SelectedSet => QuestionSets.All.FirstOrDefault(s => s.Name == questionSet.SelectedItem as string);
+
+    /// <summary>A chosen set fills in and locks Subject and Difficulty; Other unlocks them.</summary>
+    private void ApplyQuestionSet(bool updateTitle)
+    {
+        var set = SelectedSet;
+        subject.Enabled = examDifficulty.Enabled = set == null;
+        if (set == null)
+        {
+            setDescription.Text = "Choose the subject and difficulty yourself (for example, all C++ chapters, or another subject).";
+            return;
+        }
+
+        if (!subject.Items.Contains(set.Subject)) subject.Items.Add(set.Subject);
+        subject.SelectedItem = set.Subject;
+        examDifficulty.SelectedItem = set.Difficulty;
+        setDescription.Text = $"{set.Chapters}. Questions are drawn at random from this part only.";
+
+        // Suggest a title while the administrator has not typed their own.
+        var t = title.Text.Trim();
+        if (updateTitle && (t.Length == 0 || QuestionSets.All.Any(s => t == $"{s.Name} Examination")))
+            title.Text = $"{set.Name} Examination";
+    }
+
+    private static (CheckBox, DateTimePicker) Schedule(string label, DateTime? utc)
+    {
+        var check = new CheckBox { Text = label, AutoSize = true, Checked = utc.HasValue, Font = Theme.Small, ForeColor = Theme.TextSecondary, Margin = new Padding(0, 0, Theme.S(8), Theme.S(4)) };
+        var picker = new DateTimePicker
+        {
+            Format = DateTimePickerFormat.Custom,
+            CustomFormat = "dd MMM yyyy  HH:mm",
+            Value = (utc?.ToLocalTime() ?? DateTime.Now.Date.AddHours(9)),
+            Enabled = utc.HasValue,
+            Font = Theme.Body,
+            Width = Theme.S(200),
+            Margin = new Padding(0, 0, Theme.S(8), Theme.S(4))
+        };
+        check.CheckedChanged += (_, _) => picker.Enabled = check.Checked;
+        return (check, picker);
+    }
+
+    protected override string? ValidateInput()
+    {
+        var error = Required((title, "Title"));
+        if (error != null) return error;
+        if (questionSet.SelectedItem == null) return "Choose a question set.";
+        if (opensCheck.Checked && closesCheck.Checked && closes.Value <= opens.Value)
+            return "The exam must close after it opens.";
+        return null;
+    }
 
     protected override async Task SaveAsync()
     {
@@ -298,7 +407,10 @@ public sealed class ExamEditorDialog : EditorDialog
             durationMinutes = (int)duration.Value,
             marksPerQuestion = marks.Value,
             subject = subject.SelectedItem as string == AllSubjects ? "" : subject.SelectedItem as string ?? "",
-            passingPercentage = passing.Value
+            passingPercentage = passing.Value,
+            difficulty = examDifficulty.SelectedIndex <= 0 ? "" : examDifficulty.SelectedItem as string,
+            availableFromUtc = opensCheck.Checked ? opens.Value.ToUniversalTime() : (DateTime?)null,
+            availableUntilUtc = closesCheck.Checked ? closes.Value.ToUniversalTime() : (DateTime?)null
         };
 
         if (existing == null) await ApiClient.Post<ExamRow>("api/exams", body);
@@ -311,10 +423,12 @@ public sealed class ChangePasswordDialog : EditorDialog
     private readonly ThemedTextBox current;
     private readonly ThemedTextBox next;
     private readonly ThemedTextBox confirm;
+    private readonly string username;
 
-    public ChangePasswordDialog()
-        : base("Change password", "Use at least 8 characters. Other signed-in sessions stay signed in until they expire.", 400)
+    public ChangePasswordDialog(string username)
+        : base("Change password", "Use at least 8 characters.", 400)
     {
+        this.username = username;
         current = AddField("Current password", new ThemedTextBox { UseSystemPasswordChar = true, MaxLength = 128 });
         next = AddField("New password", new ThemedTextBox { UseSystemPasswordChar = true, MaxLength = 128 });
         confirm = AddField("Confirm new password", new ThemedTextBox { UseSystemPasswordChar = true, MaxLength = 128 });
@@ -332,7 +446,7 @@ public sealed class ChangePasswordDialog : EditorDialog
     }
 
     protected override Task SaveAsync() =>
-        ApiClient.PostNoResult("api/admin/password", new { currentPassword = current.Text, newPassword = next.Text });
+        ApiClient.PostNoResult("api/admin/password", new { username, currentPassword = current.Text, newPassword = next.Text });
 }
 
 public sealed class AddAdminDialog : EditorDialog
@@ -362,4 +476,87 @@ public sealed class AddAdminDialog : EditorDialog
 
     protected override Task SaveAsync() =>
         ApiClient.Post<AdminRow>("api/admin/admins", new { username = username.Text.Trim(), password = password.Text });
+}
+
+/// <summary>
+/// Clears the ENTIRE question bank through the API (every question in the database, not the rows on
+/// screen). Deactivate all (recommended) or permanently delete unused questions; questions used by
+/// exam attempts are never deleted, only deactivated.
+/// </summary>
+public sealed class ClearQuestionBankDialog : EditorDialog
+{
+    public const string ConfirmWord = "CLEAR";
+    private readonly QuestionBankSummary summary;
+    private readonly RadioButton deactivate;
+    private readonly RadioButton delete;
+    private readonly ThemedTextBox confirm;
+
+    public ClearQuestionBankDialog(QuestionBankSummary summary)
+        : base("Clear entire question bank",
+               "This affects every question in the database, not just the rows shown on screen or selected. Exam results, students and exam history are never changed.", 560)
+    {
+        this.summary = summary;
+
+        var counts = UiFactory.Paragraph(
+            $"{summary.Total:N0} question(s) in the bank: {summary.Active:N0} active, {summary.Inactive:N0} inactive.\n" +
+            $"{summary.UsedInAttempts:N0} were used in previous exam attempts; {summary.Unused:N0} have never been used.",
+            Theme.BodyStrong, Theme.Text, FieldWidth);
+        counts.Margin = new Padding(0, 0, 0, Theme.S(14));
+        Fields.AddRow(counts);
+
+        deactivate = Option("Deactivate all questions (recommended)",
+            $"All {summary.Active:N0} active question(s) become inactive and are no longer picked for new exams. Nothing is deleted; you can activate them again later.");
+        delete = Option("Permanently delete unused questions",
+            $"The {summary.Unused:N0} question(s) never used in an exam are deleted forever. The {summary.UsedInAttempts:N0} question(s) used in previous exams are kept and deactivated, so results stay complete.");
+        deactivate.Checked = true;
+
+        if (summary.PublishedExams > 0)
+        {
+            var warning = UiFactory.Paragraph(
+                $"{summary.PublishedExams:N0} published exam(s) will have no active questions afterwards. Students will not be able to start them until you add or activate questions.",
+                Theme.Small, Theme.Warning, FieldWidth);
+            warning.Margin = new Padding(0, Theme.S(4), 0, Theme.S(12));
+            Fields.AddRow(warning);
+        }
+
+        confirm = AddField($"Type {ConfirmWord} to confirm *", new ThemedTextBox { MaxLength = 10, PlaceholderText = ConfirmWord });
+        SaveButton.Text = "Clear question bank";
+        SaveButton.Variant = ButtonVariant.Danger;
+        SaveButton.Size = new Size(Math.Max(Theme.S(110), SaveButton.GetPreferredSize(Size.Empty).Width), Theme.S(Theme.ControlHeight));
+        AcceptButton = null; // Enter must not trigger a destructive action.
+    }
+
+    public ClearQuestionBankResult? Result { get; private set; }
+    public bool DeleteMode => delete.Checked;
+
+    private RadioButton Option(string title, string description)
+    {
+        var radio = new RadioButton { Text = title, AutoSize = true, Font = Theme.BodyStrong, ForeColor = Theme.Text, Cursor = Cursors.Hand, Margin = new Padding(0, Theme.S(4), 0, 0) };
+        Fields.AddRow(radio);
+        var text = UiFactory.Paragraph(description, Theme.Small, Theme.TextMuted, FieldWidth - Theme.S(20));
+        text.Margin = new Padding(Theme.S(20), 0, 0, Theme.S(10));
+        Fields.AddRow(text);
+        return radio;
+    }
+
+    protected override string? ValidateInput()
+    {
+        if (summary.Total == 0) return "The question bank is already empty.";
+        if (!string.Equals(confirm.Text.Trim(), ConfirmWord, StringComparison.Ordinal))
+        {
+            confirm.HasError = true;
+            return $"Type {ConfirmWord} (in capitals) to confirm.";
+        }
+        if (DeleteMode && !Dialogs.Confirm(this,
+                $"Permanently delete {summary.Unused:N0} unused question(s)?\n\nThis cannot be undone. Questions used in previous exams are kept and deactivated.",
+                "Delete unused questions", warning: true))
+            return "Cancelled. Nothing was changed.";
+        return null;
+    }
+
+    protected override async Task SaveAsync()
+    {
+        Result = await ApiClient.Post<ClearQuestionBankResult>("api/questions/clear",
+            new { mode = DeleteMode ? "DeleteUnused" : "DeactivateAll", confirm = true });
+    }
 }

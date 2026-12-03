@@ -163,7 +163,7 @@ namespace ExamPro.WinForms
 
             if (Session == null)
             {
-                banner.Show("The server did not return a sign-in token.", BannerKind.Error);
+                banner.Show("The server did not confirm the sign-in. Please try again.", BannerKind.Error);
                 return;
             }
 

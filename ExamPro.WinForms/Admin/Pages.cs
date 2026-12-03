@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using ExamPro.WinForms.Files;
 using ExamPro.WinForms.Ui;
 
 namespace ExamPro.WinForms.Admin;
@@ -78,28 +79,42 @@ public sealed class DashboardPage : AdminPage
 
 public sealed class StudentsPage : AdminPage
 {
+    private const string AllDepartments = "All departments";
     private readonly DataGridView grid;
+    private readonly GridPager<StudentRow> pager;
     private readonly ThemedTextBox search;
+    private readonly ThemedComboBox departmentFilter;
     private readonly CheckBox showInactive;
     private readonly ThemedButton btnEdit;
     private readonly ThemedButton btnToggle;
+    private readonly ThemedButton btnDelete;
+    private readonly ThemedButton btnExport;
     private List<StudentRow> all = new();
 
-    public StudentsPage() : base("Students", "Students sign in to the exam portal with their roll number")
+    public StudentsPage() : base("Students", "Students sign in to the exam portal with their roll number. Select several rows for bulk actions.")
     {
         AddToolbarButton("Add student", Icons.Add, AddAsync, ButtonVariant.Primary);
+        AddToolbarButton("Import", DataIcons.Upload, ImportAsync);
         btnEdit = AddToolbarButton("Edit", Icons.Edit, EditAsync);
         btnToggle = AddToolbarButton("Deactivate", Icons.Block, ToggleAsync);
+        btnDelete = AddToolbarButton("Delete", DataIcons.Delete, DeleteAsync);
+        btnExport = AddToolbarButton("Export", Icons.Export, ExportAsync);
+
         showInactive = AddToggle("Show inactive", ApplyFilter);
-        search = AddSearchBox("Search name, roll number or department", ApplyFilter, 300);
+        departmentFilter = DataUi.Combo(190, AllDepartments);
+        departmentFilter.SelectedIndexChanged += (_, _) => ApplyFilter();
+        ToolbarRight.Controls.Add(departmentFilter);
+        search = AddSearchBox("Search name, roll number, email or department", ApplyFilter, 300);
 
         grid = AddGrid();
+        grid.MultiSelect = true;
         grid.Columns.AddRange(
             GridStyler.Column("Roll number", nameof(StudentRow.RollNumber), 90),
-            GridStyler.Column("Full name", nameof(StudentRow.FullName), 180),
+            GridStyler.Column("Full name", nameof(StudentRow.FullName), 170),
+            GridStyler.Column("Email", nameof(StudentRow.Email), 170),
             GridStyler.Column("Department", nameof(StudentRow.Department), 120),
-            GridStyler.Column("Semester", nameof(StudentRow.Semester), 60),
-            new DataGridViewTextBoxColumn { HeaderText = "Status", Name = "Status", FillWeight = 60, MinimumWidth = Theme.S(80) });
+            GridStyler.Column("Class", nameof(StudentRow.Semester), 50),
+            new DataGridViewTextBoxColumn { HeaderText = "Status", Name = "Status", FillWeight = 55, MinimumWidth = Theme.S(80) });
         grid.CellFormatting += (_, e) =>
         {
             if (e.RowIndex < 0 || grid.Columns[e.ColumnIndex].Name != "Status") return;
@@ -109,38 +124,58 @@ public sealed class StudentsPage : AdminPage
             e.FormattingApplied = true;
         };
         grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) btnEdit.PerformClick(); };
+        pager = new GridPager<StudentRow>(grid);
+        BodyCard.Controls.Add(pager);
     }
 
     protected override async Task LoadAsync()
     {
         all = await ApiClient.Get<List<StudentRow>>("api/students") ?? new List<StudentRow>();
+        var keep = departmentFilter.SelectedItem as string;
+        departmentFilter.BeginUpdate();
+        departmentFilter.Items.Clear();
+        departmentFilter.Items.Add(AllDepartments);
+        foreach (var d in all.Select(s => s.Department).Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(d => d))
+            departmentFilter.Items.Add(d);
+        departmentFilter.SelectedItem = keep != null && departmentFilter.Items.Contains(keep) ? keep : AllDepartments;
+        departmentFilter.EndUpdate();
         ApplyFilter();
     }
 
     private void ApplyFilter()
     {
         var term = search.Text.Trim();
+        var department = departmentFilter.SelectedIndex > 0 ? departmentFilter.SelectedItem as string : null;
         var rows = all.Where(s => showInactive.Checked || s.IsActive)
+            .Where(s => department == null || s.Department.Equals(department, StringComparison.OrdinalIgnoreCase))
             .Where(s => term.Length == 0 ||
                         s.FullName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                         s.RollNumber.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                        s.Email.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                         s.Department.Contains(term, StringComparison.OrdinalIgnoreCase))
             .ToList();
         var keep = Selected<StudentRow>(grid)?.Id;
-        grid.DataSource = rows;
+        pager.SetItems(rows);
         Reselect(grid, keep, (StudentRow s) => s.Id);
         ReportStatus($"{rows.Count:N0} of {all.Count:N0} student(s)");
         UpdateCommands();
     }
 
+    private IReadOnlyList<StudentRow> Selection => DataUi.SelectedItems<StudentRow>(grid);
+
     protected override void UpdateCommands()
     {
+        var selection = Selection;
         var s = Selected<StudentRow>(grid);
-        btnEdit.Enabled = s != null;
-        btnToggle.Enabled = s != null;
-        btnToggle.Text = s?.IsActive == false ? "Activate" : "Deactivate";
-        btnToggle.IconGlyph = s?.IsActive == false ? Icons.Accept : Icons.Block;
-        btnToggle.Size = btnToggle.GetPreferredSize(Size.Empty);
+        btnEdit.Enabled = s != null && selection.Count <= 1;
+        btnToggle.Enabled = selection.Count > 0;
+        btnDelete.Enabled = selection.Count > 0;
+        bool activate = selection.Count > 0 && selection.All(x => !x.IsActive);
+        btnToggle.Text = selection.Count > 1 ? (activate ? $"Activate {selection.Count}" : $"Deactivate {selection.Count}") : activate ? "Activate" : "Deactivate";
+        btnToggle.IconGlyph = activate ? Icons.Accept : Icons.Block;
+        btnDelete.Text = selection.Count > 1 ? $"Delete {selection.Count}" : "Delete";
+        btnExport.Text = selection.Count > 1 ? $"Export {selection.Count} selected" : "Export";
+        foreach (var b in new[] { btnToggle, btnDelete, btnExport }) b.Size = b.GetPreferredSize(Size.Empty);
     }
 
     private async Task AddAsync()
@@ -148,6 +183,14 @@ public sealed class StudentsPage : AdminPage
         using var dialog = new StudentEditorDialog(null);
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
         Notify("Student added.", BannerKind.Success);
+        await ReloadAsync();
+    }
+
+    private async Task ImportAsync()
+    {
+        using var wizard = new ImportWizardForm(ImportClient.Students);
+        wizard.ShowDialog(FindForm());
+        if (wizard.ImportedAny) Notify("Students imported.", BannerKind.Success);
         await ReloadAsync();
     }
 
@@ -163,22 +206,69 @@ public sealed class StudentsPage : AdminPage
 
     private async Task ToggleAsync()
     {
-        var s = Selected<StudentRow>(grid);
-        if (s == null) return;
+        var selection = Selection;
+        if (selection.Count == 0) return;
+        bool activate = selection.All(x => !x.IsActive);
 
-        if (s.IsActive)
+        if (selection.Count == 1)
         {
-            if (!Dialogs.Confirm(FindForm(), $"Deactivate {s.FullName} ({s.RollNumber})?\n\nThey will no longer be able to sign in to sit exams. Their past results are kept, and you can activate them again later."))
-                return;
-            await ApiClient.Delete($"api/students/{s.Id}");
-            Notify($"{s.FullName} was deactivated.", BannerKind.Success);
+            var s = selection[0];
+            if (!activate)
+            {
+                if (!Dialogs.Confirm(FindForm(), $"Deactivate {s.FullName} ({s.RollNumber})?\n\nThey will no longer be able to sign in to sit exams. Their past results are kept, and you can activate them again later."))
+                    return;
+                await ApiClient.Delete($"api/students/{s.Id}");
+                Notify($"{s.FullName} was deactivated.", BannerKind.Success);
+            }
+            else
+            {
+                await ApiClient.PostNoResult($"api/students/{s.Id}/activate", null);
+                Notify($"{s.FullName} was activated.", BannerKind.Success);
+            }
         }
         else
         {
-            await ApiClient.PostNoResult($"api/students/{s.Id}/activate", null);
-            Notify($"{s.FullName} was activated.", BannerKind.Success);
+            if (!activate && !Dialogs.Confirm(FindForm(), $"Deactivate {selection.Count} students?\n\nThey will no longer be able to sign in. Their results are kept."))
+                return;
+            var r = await ApiClient.Post<BulkResult>($"api/students/bulk/{(activate ? "activate" : "deactivate")}", new { ids = selection.Select(x => x.Id).ToList() });
+            Notify($"{DataUi.Plural(r?.Updated ?? 0, "student was", "students were")} {(activate ? "activated" : "deactivated")}.", BannerKind.Success);
         }
         await ReloadAsync();
+    }
+
+    private async Task DeleteAsync()
+    {
+        var selection = Selection;
+        if (selection.Count == 0) return;
+        var who = selection.Count == 1 ? $"{selection[0].FullName} ({selection[0].RollNumber})" : $"{selection.Count} students";
+        if (!Dialogs.Confirm(FindForm(),
+                $"Permanently delete {who}?\n\nThis cannot be undone. Students who have sat any exam are not deleted (their results must stay complete) — deactivate them instead.",
+                "Delete students", warning: true))
+            return;
+
+        var r = await ApiClient.Post<BulkResult>("api/students/bulk/delete", new { ids = selection.Select(x => x.Id).ToList() });
+        var text = $"{DataUi.Plural(r?.Updated ?? 0, "student", "students")} deleted.";
+        if (r?.Messages.Count > 0) text += " " + string.Join(" ", r.Messages);
+        Notify(text, r?.Skipped > 0 ? BannerKind.Warning : BannerKind.Success);
+        await ReloadAsync();
+    }
+
+    private async Task ExportAsync()
+    {
+        var selection = Selection;
+        var ids = selection.Count > 1 ? selection.Select(s => s.Id).ToList() : null;
+        var path = DataUi.AskSavePath(FindForm(), $"examcore-students-{DateTime.Now:yyyyMMdd}.xlsx",
+            "Excel workbook (*.xlsx)|*.xlsx|CSV file (*.csv)|*.csv|JSON file (*.json)|*.json|PDF report (*.pdf)|*.pdf");
+        if (path == null) return;
+        var table = await ExportClient.BuildAsync(ExportClient.Students, new ExportClient.Filters
+        {
+            SelectedIds = ids,
+            Status = ids == null && !showInactive.Checked ? "Active" : null,
+            Department = ids == null && departmentFilter.SelectedIndex > 0 ? departmentFilter.SelectedItem as string : null,
+            Search = ids == null ? search.Text.Trim() : null
+        });
+        await Task.Run(() => DataFile.Write(path, ExportCenterPage.FormatFromPath(path), table));
+        Notify($"Exported {table.Rows.Count:N0} student(s) to {path}.", BannerKind.Success);
     }
 
     internal static void Reselect<T>(DataGridView grid, int? id, Func<T, int> key) where T : class
@@ -200,39 +290,47 @@ public sealed class StudentsPage : AdminPage
 public sealed class QuestionsPage : AdminPage
 {
     private const string AllSubjects = "All subjects";
-    private static readonly string[] TemplateHeader = { "Text", "OptionA", "OptionB", "OptionC", "OptionD", "CorrectOption", "Subject", "Topic", "Difficulty" };
+    private const string AnyDifficulty = "Any difficulty";
 
     private readonly DataGridView grid;
+    private readonly GridPager<QuestionRow> pager;
     private readonly ThemedTextBox search;
     private readonly ThemedComboBox subjectFilter;
+    private readonly ThemedComboBox difficultyFilter;
     private readonly CheckBox showInactive;
     private readonly ThemedButton btnEdit;
     private readonly ThemedButton btnToggle;
+    private readonly ThemedButton btnDelete;
+    private readonly ThemedButton btnExport;
     private List<QuestionRow> all = new();
 
-    public QuestionsPage() : base("Question bank", "Multiple-choice questions that exams draw from at random")
+    public QuestionsPage() : base("Question bank", "Multiple-choice questions that exams draw from at random. Select several rows for bulk actions.")
     {
         AddToolbarButton("Add question", Icons.Add, AddAsync, ButtonVariant.Primary);
+        AddToolbarButton("Import", DataIcons.Upload, ImportAsync);
         btnEdit = AddToolbarButton("Edit", Icons.Edit, EditAsync);
         btnToggle = AddToolbarButton("Deactivate", Icons.Block, ToggleAsync);
-        AddToolbarButton("Import CSV", Icons.Import, ImportAsync);
-        AddToolbarButton("CSV template", Icons.Export, SaveTemplateAsync);
+        btnDelete = AddToolbarButton("Delete", DataIcons.Delete, DeleteAsync);
+        btnExport = AddToolbarButton("Export", Icons.Export, ExportAsync);
+        AddToolbarButton("Clear question bank", DataIcons.Delete, ClearBankAsync, ButtonVariant.Danger);
 
         showInactive = AddToggle("Show inactive", () => AsyncUi.Run(this, ReloadAsync));
-        subjectFilter = new ThemedComboBox { Width = Theme.S(180), Margin = new Padding(0, 0, Theme.S(10), Theme.S(4)) };
-        subjectFilter.Items.Add(AllSubjects);
-        subjectFilter.SelectedIndex = 0;
+        subjectFilter = DataUi.Combo(190, AllSubjects);
         subjectFilter.SelectedIndexChanged += (_, _) => ApplyFilter();
         ToolbarRight.Controls.Add(subjectFilter);
-        search = AddSearchBox("Search question text or topic", ApplyFilter, 260);
+        difficultyFilter = DataUi.Combo(140, AnyDifficulty, "Basic", "Intermediate", "Advanced");
+        difficultyFilter.SelectedIndexChanged += (_, _) => ApplyFilter();
+        ToolbarRight.Controls.Add(difficultyFilter);
+        search = AddSearchBox("Search question text or category", ApplyFilter, 260);
 
         grid = AddGrid();
+        grid.MultiSelect = true;
         grid.Columns.AddRange(
             GridStyler.Column("ID", nameof(QuestionRow.Id), 40, 70, right: true),
             GridStyler.Column("Question", nameof(QuestionRow.Text), 320, 200),
             GridStyler.Column("Answer", nameof(QuestionRow.CorrectOption), 50, 70),
             GridStyler.Column("Subject", nameof(QuestionRow.Subject), 90),
-            GridStyler.Column("Topic", nameof(QuestionRow.Topic), 100),
+            GridStyler.Column("Category", nameof(QuestionRow.Topic), 100),
             GridStyler.Column("Difficulty", nameof(QuestionRow.Difficulty), 80, 110),
             new DataGridViewTextBoxColumn { HeaderText = "Status", Name = "Status", FillWeight = 55, MinimumWidth = Theme.S(70) });
         grid.CellFormatting += (_, e) =>
@@ -244,6 +342,8 @@ public sealed class QuestionsPage : AdminPage
             e.FormattingApplied = true;
         };
         grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) btnEdit.PerformClick(); };
+        pager = new GridPager<QuestionRow>(grid);
+        BodyCard.Controls.Add(pager);
     }
 
     protected override async Task LoadAsync()
@@ -251,11 +351,10 @@ public sealed class QuestionsPage : AdminPage
         all = await ApiClient.Get<List<QuestionRow>>($"api/questions?includeInactive={(showInactive.Checked ? "true" : "false")}") ?? new List<QuestionRow>();
 
         var current = subjectFilter.SelectedItem as string;
-        var subjects = all.Select(q => q.Subject).Where(s => s.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(s => s).ToList();
         subjectFilter.BeginUpdate();
         subjectFilter.Items.Clear();
         subjectFilter.Items.Add(AllSubjects);
-        foreach (var s in subjects) subjectFilter.Items.Add(s);
+        foreach (var s in KnownSubjects()) subjectFilter.Items.Add(s);
         subjectFilter.SelectedItem = current != null && subjectFilter.Items.Contains(current) ? current : AllSubjects;
         subjectFilter.EndUpdate();
 
@@ -268,28 +367,36 @@ public sealed class QuestionsPage : AdminPage
     private void ApplyFilter()
     {
         var term = search.Text.Trim();
-        var subject = subjectFilter.SelectedItem as string;
+        var subject = subjectFilter.SelectedIndex > 0 ? subjectFilter.SelectedItem as string : null;
+        var difficulty = difficultyFilter.SelectedIndex > 0 ? difficultyFilter.SelectedItem as string : null;
         var rows = all
-            .Where(q => subject is null or AllSubjects || q.Subject.Equals(subject, StringComparison.OrdinalIgnoreCase))
+            .Where(q => subject == null || q.Subject.Equals(subject, StringComparison.OrdinalIgnoreCase))
+            .Where(q => difficulty == null || q.Difficulty == difficulty)
             .Where(q => term.Length == 0 ||
                         q.Text.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                         q.Topic.Contains(term, StringComparison.OrdinalIgnoreCase))
             .ToList();
         var keep = Selected<QuestionRow>(grid)?.Id;
-        grid.DataSource = rows;
+        pager.SetItems(rows);
         StudentsPage.Reselect(grid, keep, (QuestionRow q) => q.Id);
         ReportStatus($"{rows.Count:N0} of {all.Count:N0} question(s)");
         UpdateCommands();
     }
 
+    private IReadOnlyList<QuestionRow> Selection => DataUi.SelectedItems<QuestionRow>(grid);
+
     protected override void UpdateCommands()
     {
-        var q = Selected<QuestionRow>(grid);
-        btnEdit.Enabled = q != null;
-        btnToggle.Enabled = q != null;
-        btnToggle.Text = q?.IsActive == false ? "Activate" : "Deactivate";
-        btnToggle.IconGlyph = q?.IsActive == false ? Icons.Accept : Icons.Block;
-        btnToggle.Size = btnToggle.GetPreferredSize(Size.Empty);
+        var selection = Selection;
+        btnEdit.Enabled = Selected<QuestionRow>(grid) != null && selection.Count <= 1;
+        btnToggle.Enabled = selection.Count > 0;
+        btnDelete.Enabled = selection.Count > 0;
+        bool activate = selection.Count > 0 && selection.All(x => !x.IsActive);
+        btnToggle.Text = selection.Count > 1 ? (activate ? $"Activate {selection.Count}" : $"Deactivate {selection.Count}") : activate ? "Activate" : "Deactivate";
+        btnToggle.IconGlyph = activate ? Icons.Accept : Icons.Block;
+        btnDelete.Text = selection.Count > 1 ? $"Delete {selection.Count}" : "Delete";
+        btnExport.Text = selection.Count > 1 ? $"Export {selection.Count} selected" : "Export";
+        foreach (var b in new[] { btnToggle, btnDelete, btnExport }) b.Size = b.GetPreferredSize(Size.Empty);
     }
 
     private async Task AddAsync()
@@ -297,6 +404,14 @@ public sealed class QuestionsPage : AdminPage
         using var dialog = new QuestionEditorDialog(null, KnownSubjects());
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
         Notify("Question added to the bank.", BannerKind.Success);
+        await ReloadAsync();
+    }
+
+    private async Task ImportAsync()
+    {
+        using var wizard = new ImportWizardForm(ImportClient.Questions);
+        wizard.ShowDialog(FindForm());
+        if (wizard.ImportedAny) Notify("Questions imported.", BannerKind.Success);
         await ReloadAsync();
     }
 
@@ -312,125 +427,91 @@ public sealed class QuestionsPage : AdminPage
 
     private async Task ToggleAsync()
     {
-        var q = Selected<QuestionRow>(grid);
-        if (q == null) return;
-        if (q.IsActive)
+        var selection = Selection;
+        if (selection.Count == 0) return;
+        bool activate = selection.All(x => !x.IsActive);
+        if (selection.Count == 1)
         {
-            if (!Dialogs.Confirm(FindForm(), $"Deactivate question #{q.Id}?\n\nIt will no longer be picked for new exam attempts. Past results that used it are not affected."))
-                return;
-            await ApiClient.Delete($"api/questions/{q.Id}");
-            Notify($"Question #{q.Id} was deactivated.", BannerKind.Success);
+            var q = selection[0];
+            if (!activate)
+            {
+                if (!Dialogs.Confirm(FindForm(), $"Deactivate question #{q.Id}?\n\nIt will no longer be picked for new exam attempts. Past results that used it are not affected."))
+                    return;
+                await ApiClient.Delete($"api/questions/{q.Id}");
+                Notify($"Question #{q.Id} was deactivated.", BannerKind.Success);
+            }
+            else
+            {
+                await ApiClient.PostNoResult($"api/questions/{q.Id}/activate", null);
+                Notify($"Question #{q.Id} was activated.", BannerKind.Success);
+            }
         }
         else
         {
-            await ApiClient.PostNoResult($"api/questions/{q.Id}/activate", null);
-            Notify($"Question #{q.Id} was activated.", BannerKind.Success);
+            if (!activate && !Dialogs.Confirm(FindForm(), $"Deactivate {selection.Count} questions?\n\nThey will no longer be picked for new exam attempts."))
+                return;
+            var r = await ApiClient.Post<BulkResult>($"api/questions/bulk/{(activate ? "activate" : "deactivate")}", new { ids = selection.Select(x => x.Id).ToList() });
+            Notify($"{DataUi.Plural(r?.Updated ?? 0, "question was", "questions were")} {(activate ? "activated" : "deactivated")}.", BannerKind.Success);
         }
         await ReloadAsync();
     }
 
-    private Task SaveTemplateAsync()
+    private async Task DeleteAsync()
     {
-        using var dialog = new SaveFileDialog { Filter = "CSV file (*.csv)|*.csv", FileName = "exampro-questions-template.csv" };
-        if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return Task.CompletedTask;
-
-        var sb = new StringBuilder();
-        sb.AppendLine(Csv.Line(TemplateHeader));
-        sb.AppendLine(Csv.Line(new[] { "Which keyword declares a constant in C++?", "static", "const", "final", "let", "B", "C++", "Basics", "Basic" }));
-        File.WriteAllText(dialog.FileName, sb.ToString(), new UTF8Encoding(true));
-        Notify($"Template saved to {dialog.FileName}. Fill one question per row, then use Import CSV.", BannerKind.Success);
-        return Task.CompletedTask;
-    }
-
-    private async Task ImportAsync()
-    {
-        using var dialog = new OpenFileDialog { Filter = "CSV file (*.csv)|*.csv|All files (*.*)|*.*", Title = "Import questions from CSV" };
-        if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
-
-        var (questions, errors) = QuestionCsv.Read(await File.ReadAllTextAsync(dialog.FileName));
-        if (errors.Count > 0)
-        {
-            Dialogs.Warning(FindForm(),
-                "The file was not imported because some rows need fixing:\n\n" + string.Join("\n", errors.Take(15)) +
-                (errors.Count > 15 ? $"\n…and {errors.Count - 15} more." : ""),
-                "Import CSV");
-            return;
-        }
-        if (questions.Count == 0)
-        {
-            Dialogs.Warning(FindForm(), "The file does not contain any questions.", "Import CSV");
-            return;
-        }
-        if (!Dialogs.Confirm(FindForm(), $"Import {questions.Count:N0} question(s) from {Path.GetFileName(dialog.FileName)}?", "Import CSV"))
+        var selection = Selection;
+        if (selection.Count == 0) return;
+        var what = selection.Count == 1 ? $"question #{selection[0].Id}" : $"{selection.Count} questions";
+        if (!Dialogs.Confirm(FindForm(),
+                $"Permanently delete {what}?\n\nThis cannot be undone. Questions that were used in any exam attempt are not deleted (past results must stay complete) — deactivate them instead.",
+                "Delete questions", warning: true))
             return;
 
-        int imported = 0;
-        try
-        {
-            // The server accepts up to 1000 per request; each batch is all-or-nothing.
-            foreach (var batch in questions.Chunk(1000))
-            {
-                await ApiClient.PostNoResult("api/questions/bulk", batch);
-                imported += batch.Length;
-            }
-        }
-        catch (ApiException ex)
-        {
-            Notify($"Imported {imported:N0} question(s) before an error: {ex.Message}", BannerKind.Error);
-            await ReloadAsync();
-            return;
-        }
-
-        Notify($"Imported {imported:N0} question(s).", BannerKind.Success);
+        var r = await ApiClient.Post<BulkResult>("api/questions/bulk/delete", new { ids = selection.Select(x => x.Id).ToList() });
+        var text = $"{DataUi.Plural(r?.Updated ?? 0, "question", "questions")} deleted.";
+        if (r?.Messages.Count > 0) text += " " + string.Join(" ", r.Messages);
+        Notify(text, r?.Skipped > 0 ? BannerKind.Warning : BannerKind.Success);
         await ReloadAsync();
     }
-}
 
-/// <summary>Reads the question import CSV (header row required; column order does not matter).</summary>
-public static class QuestionCsv
-{
-    public sealed record ImportedQuestion(string Text, string OptionA, string OptionB, string OptionC, string OptionD,
-        string CorrectOption, string Subject, string Topic, string Difficulty);
-
-    public static (List<ImportedQuestion> Questions, List<string> Errors) Read(string content)
+    /// <summary>Clears every question in the database (through the API), not just the visible rows.</summary>
+    private async Task ClearBankAsync()
     {
-        var rows = Csv.Parse(content);
-        var errors = new List<string>();
-        var questions = new List<ImportedQuestion>();
-        if (rows.Count == 0) return (questions, errors);
-
-        var header = rows[0].Select(h => h.Trim().Replace(" ", "")).ToList();
-        int Col(string name) => header.FindIndex(h => h.Equals(name, StringComparison.OrdinalIgnoreCase));
-
-        string[] required = { "Text", "OptionA", "OptionB", "OptionC", "OptionD", "CorrectOption" };
-        var missing = required.Where(r => Col(r) < 0).ToList();
-        if (missing.Count > 0)
+        var summary = await ApiClient.Get<QuestionBankSummary>("api/questions/bank-summary") ?? throw new ApiException("No summary returned.");
+        if (summary.Total == 0)
         {
-            errors.Add($"Missing column(s): {string.Join(", ", missing)}. Use the CSV template.");
-            return (questions, errors);
+            Dialogs.Info(FindForm(), "The question bank is already empty.", "Clear question bank");
+            return;
         }
+        using var dialog = new ClearQuestionBankDialog(summary);
+        if (dialog.ShowDialog(FindForm()) != DialogResult.OK || dialog.Result == null) return;
 
-        int text = Col("Text"), a = Col("OptionA"), b = Col("OptionB"), c = Col("OptionC"), d = Col("OptionD"),
-            correct = Col("CorrectOption"), subject = Col("Subject"), topic = Col("Topic"), difficulty = Col("Difficulty");
-        string[] levels = { "Basic", "Intermediate", "Advanced" };
+        var r = dialog.Result;
+        var text = $"Question bank cleared: {r.Deleted:N0} deleted, {r.Deactivated:N0} deactivated, {r.Skipped:N0} skipped (already inactive). {r.Remaining:N0} question(s) remain in the database.";
+        if (r.Messages.Count > 0) text += "\n\n" + string.Join("\n", r.Messages);
+        Dialogs.Info(FindForm(), text, "Clear question bank");
+        Notify(text.Replace("\n\n", " ").Replace("\n", " "), BannerKind.Success);
+        // Show the inactive questions that remain, then reload from the server.
+        showInactive.Checked = true;
+        await ReloadAsync();
+    }
 
-        for (int i = 1; i < rows.Count; i++)
+    private async Task ExportAsync()
+    {
+        var selection = Selection;
+        var ids = selection.Count > 1 ? selection.Select(q => q.Id).ToList() : null;
+        var path = DataUi.AskSavePath(FindForm(), $"examcore-question-bank-{DateTime.Now:yyyyMMdd}.xlsx",
+            "Excel workbook (*.xlsx)|*.xlsx|CSV file (*.csv)|*.csv|JSON file (*.json)|*.json|PDF report (*.pdf)|*.pdf");
+        if (path == null) return;
+        var table = await ExportClient.BuildAsync(ExportClient.Questions, new ExportClient.Filters
         {
-            var r = rows[i];
-            string Get(int index) => index >= 0 && index < r.Length ? r[index].Trim() : "";
-            int line = i + 1;
-
-            var q = new ImportedQuestion(Get(text), Get(a), Get(b), Get(c), Get(d), Get(correct).ToUpperInvariant(),
-                Get(subject), Get(topic), Get(difficulty).Length == 0 ? "Basic" : Get(difficulty));
-
-            if (q.Text.Length == 0) errors.Add($"Row {line}: question text is empty.");
-            else if (new[] { q.OptionA, q.OptionB, q.OptionC, q.OptionD }.Any(o => o.Length == 0)) errors.Add($"Row {line}: all four options are required.");
-            else if (q.CorrectOption is not ("A" or "B" or "C" or "D")) errors.Add($"Row {line}: CorrectOption must be A, B, C or D.");
-            else if (!levels.Contains(q.Difficulty, StringComparer.OrdinalIgnoreCase)) errors.Add($"Row {line}: Difficulty must be Basic, Intermediate or Advanced.");
-            else questions.Add(q);
-        }
-
-        return (questions, errors);
+            SelectedIds = ids,
+            Status = showInactive.Checked ? null : "Active",
+            Subject = ids == null && subjectFilter.SelectedIndex > 0 ? subjectFilter.SelectedItem as string : null,
+            Difficulty = ids == null && difficultyFilter.SelectedIndex > 0 ? difficultyFilter.SelectedItem as string : null,
+            Search = ids == null ? search.Text.Trim() : null
+        });
+        await Task.Run(() => DataFile.Write(path, ExportCenterPage.FormatFromPath(path), table));
+        Notify($"Exported {table.Rows.Count:N0} question(s) to {path}.", BannerKind.Success);
     }
 }
 
@@ -443,6 +524,8 @@ public sealed class ExamsPage : AdminPage
     private readonly ThemedButton btnPublish;
     private readonly ThemedButton btnCode;
     private readonly ThemedButton btnCopy;
+    private readonly ThemedButton btnDelete;
+    private bool deleting;
     private List<ExamRow> all = new();
 
     public ExamsPage() : base("Exams", "Create exams, publish them to students and manage access codes")
@@ -452,17 +535,19 @@ public sealed class ExamsPage : AdminPage
         btnPublish = AddToolbarButton("Publish", Icons.Send, TogglePublishAsync);
         btnCode = AddToolbarButton("New access code", Icons.Key, NewCodeAsync);
         btnCopy = AddToolbarButton("Copy code", Icons.Copy, CopyCodeAsync);
+        btnDelete = AddToolbarButton("Delete", DataIcons.Delete, DeleteAsync, ButtonVariant.DangerOutline);
 
         grid = AddGrid();
         grid.Columns.AddRange(
             GridStyler.Column("Title", nameof(ExamView.Title), 220, 190),
-            GridStyler.Column("Subject", nameof(ExamView.Subject), 100, 110),
+            GridStyler.Column("Question set", nameof(ExamView.QuestionSet), 120, 150),
             GridStyler.Column("Questions", nameof(ExamView.Questions), 60, right: true),
             GridStyler.Column("Duration", nameof(ExamView.Duration), 70, right: true),
             GridStyler.Column("Marks / Q", nameof(ExamView.Marks), 55, right: true),
             GridStyler.Column("Pass mark", nameof(ExamView.PassMark), 55, right: true),
             GridStyler.Column("Access code", nameof(ExamView.AccessCode), 90),
             GridStyler.Column("Status", nameof(ExamView.Status), 80, 100),
+            GridStyler.Column("Schedule", nameof(ExamView.Schedule), 150, 150),
             GridStyler.Column("Attempts", nameof(ExamView.Attempts), 55, right: true));
         grid.Columns[nameof(ExamView.AccessCode)]!.DefaultCellStyle.Font = Theme.Code;
         grid.CellFormatting += (_, e) =>
@@ -493,6 +578,7 @@ public sealed class ExamsPage : AdminPage
         btnPublish.Enabled = exam != null;
         btnCode.Enabled = exam != null;
         btnCopy.Enabled = !string.IsNullOrEmpty(exam?.AccessCode);
+        btnDelete.Enabled = exam != null && !deleting;
         btnPublish.Text = exam?.IsPublished == true ? "Unpublish" : "Publish";
         btnPublish.IconGlyph = exam?.IsPublished == true ? Icons.Undo : Icons.Send;
         btnPublish.Size = btnPublish.GetPreferredSize(Size.Empty);
@@ -555,6 +641,50 @@ public sealed class ExamsPage : AdminPage
         await ReloadAsync();
     }
 
+    /// <summary>
+    /// Deletes the selected exam (Draft or Published) after confirmation. The server removes an exam
+    /// nobody has attempted, and hides (soft-deletes) one with attempts so every result is kept.
+    /// </summary>
+    private async Task DeleteAsync()
+    {
+        var exam = Current;
+        if (exam == null || deleting) return;
+
+        using (var confirm = new ExamDeleteDialog(exam))
+            if (confirm.ShowDialog(FindForm()) != DialogResult.OK) return;
+
+        // AddToolbarButton already disables the button while this runs; the flag and spinner make the
+        // in-progress state visible and keep it disabled through the reload.
+        deleting = true;
+        btnDelete.Busy = true;
+        UpdateCommands();
+        try
+        {
+            var result = await ApiClient.Delete<ExamDeleteResult>($"api/exams/{exam.Id}");
+            Notify(result?.Mode == "Archived"
+                    ? $"Exam deleted. \"{exam.Title}\" is hidden and its access code removed; its {DataUi.Plural(result.AttemptsKept, "student attempt", "student attempts")} and results are kept."
+                    : $"Exam deleted. \"{exam.Title}\" was removed.",
+                BannerKind.Success);
+        }
+        catch (ApiException ex)
+        {
+            // The exam stays in the list; show why.
+            Notify($"\"{exam.Title}\" was not deleted: {ex.Message}", BannerKind.Error);
+            Dialogs.Error(FindForm(), ex.Message, "Delete exam");
+            return;
+        }
+        finally
+        {
+            deleting = false;
+            btnDelete.Busy = false;
+        }
+
+        await ReloadAsync();
+        grid.ClearSelection();
+        grid.CurrentCell = null;
+        UpdateCommands();
+    }
+
     private Task CopyCodeAsync()
     {
         var exam = Current;
@@ -571,13 +701,23 @@ public sealed class ExamsPage : AdminPage
         public ExamView(ExamRow row) => Row = row;
         [Browsable(false)] public ExamRow Row { get; }
         public string Title => Row.Title;
-        public string Subject => string.IsNullOrEmpty(Row.Subject) ? "All subjects" : Row.Subject;
+        public string QuestionSet => QuestionSets.Describe(Row.Subject, Row.Difficulty);
         public int Questions => Row.QuestionCount;
         public string Duration => $"{Row.DurationMinutes} min";
         public string Marks => Row.MarksPerQuestion.ToString("0.##");
         public string PassMark => $"{Row.PassingPercentage:0.#}%";
         public string AccessCode => string.IsNullOrEmpty(Row.AccessCode) ? "—" : Row.AccessCode;
-        public string Status => Row.IsPublished ? "Published" : "Draft";
+        public string Status => !Row.IsPublished ? "Draft"
+            : Row.AvailableFromUtc > DateTime.UtcNow ? "Scheduled"
+            : Row.AvailableUntilUtc <= DateTime.UtcNow ? "Closed"
+            : "Published";
+        public string Schedule => (Row.AvailableFromUtc, Row.AvailableUntilUtc) switch
+        {
+            (null, null) => "Always open",
+            ({ } f, null) => $"From {f.ToLocalTime():dd MMM HH:mm}",
+            (null, { } u) => $"Until {u.ToLocalTime():dd MMM HH:mm}",
+            ({ } f, { } u) => $"{f.ToLocalTime():dd MMM HH:mm} – {u.ToLocalTime():dd MMM HH:mm}"
+        };
         public int Attempts => Row.Attempts;
     }
 }
@@ -598,6 +738,7 @@ public sealed class ResultsPage : AdminPage
     public ResultsPage() : base("Results", "Every exam attempt, graded on the server")
     {
         AddToolbarButton("Export CSV", Icons.Export, ExportAsync, ButtonVariant.Primary);
+        AddToolbarButton("More exports", DataIcons.Download, () => { OpenPage("Export center"); return Task.CompletedTask; });
         btnVoid = AddToolbarButton("Allow retake", Icons.Undo, VoidAsync);
 
         showVoided = AddToggle("Show voided", () => AsyncUi.Run(this, ReloadAsync));
@@ -850,7 +991,7 @@ public sealed class AdminsPage : AdminPage
 
     private Task ChangePasswordAsync()
     {
-        using var dialog = new ChangePasswordDialog();
+        using var dialog = new ChangePasswordDialog(ApiClient.CurrentAdmin ?? "");
         if (dialog.ShowDialog(FindForm()) == DialogResult.OK)
             Notify("Your password has been changed.", BannerKind.Success);
         return Task.CompletedTask;

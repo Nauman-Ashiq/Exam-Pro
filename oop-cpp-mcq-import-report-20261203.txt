@@ -1,0 +1,15 @@
+﻿QUESTION IMPORT SUMMARY
+============================================================
+File ................................ OOP_CPP_1000_MCQs.xlsx (1,000 data rows)
+Server: http://localhost:5001/
+Columns used: Chapter → Category, Question → QuestionText, Option A → OptionA, Option B → OptionB, Option C → OptionC, Option D → OptionD, Correct Option → CorrectAnswer, Subject
+Not stored (no matching field): No.; Section
+Subject "OOP C++" set on 1,000 row(s) that had none.
+
+Rows in file ........................  1,000
+Valid ...............................  1,000
+Invalid (skipped) ...................      0
+Duplicates (skipped) ................      0
+Imported ............................  1,000
+Question bank ....................... 380 -> 1,380 question(s), 1,000 active
+Import History entry ................ #2 (Completed)

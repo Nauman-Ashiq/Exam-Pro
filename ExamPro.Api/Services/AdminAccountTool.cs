@@ -17,7 +17,7 @@ namespace ExamPro.Api.Services;
 /// is not set, typed twice at a hidden prompt. It is never logged, printed or written to disk.
 ///
 /// Rules:
-/// - Existing administrator: password replaced, account re-activated, all of its sessions revoked.
+/// - Existing administrator: password replaced, account re-activated.
 /// - Unknown username and NO administrator exists yet: the account is created (first-time setup).
 /// - Unknown username while other administrators exist: refused, unless --rename-from names an
 ///   existing administrator whose account is then renamed (its history is kept). This never adds
@@ -89,21 +89,18 @@ public static class AdminAccountTool
         await using var tx = await db.Database.BeginTransactionAsync();
         await db.SaveChangesAsync();
 
-        // Invalidate every existing sign-in of this account.
-        var revoked = await db.AdminTokens.Where(t => t.AdminId == admin.Id).ExecuteDeleteAsync();
-
         db.AuditLogs.Add(new AuditLog
         {
             Actor = "server-console",
             Action = "Admin.PasswordReset",
-            Details = $"Administrator '{admin.Username}' {action}; {revoked} session(s) revoked",
+            Details = $"Administrator '{admin.Username}' {action}",
             IpAddress = "local"
         });
         await db.SaveChangesAsync();
         await tx.CommitAsync();
 
-        logger.LogInformation("Administrator '{Username}' {Action}; {Revoked} session(s) revoked.", admin.Username, action, revoked);
-        Console.WriteLine($"Done: administrator '{admin.Username}' {action}. {revoked} existing session(s) were signed out.");
+        logger.LogInformation("Administrator '{Username}' {Action}.", admin.Username, action);
+        Console.WriteLine($"Done: administrator '{admin.Username}' {action}.");
         return 0;
     }
 

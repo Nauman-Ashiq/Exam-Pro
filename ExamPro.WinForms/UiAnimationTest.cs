@@ -47,7 +47,7 @@ internal static class UiAnimationTest
             Enumerable.Range(1, QuestionCount).Select(i => new ExamQuestionItem(100 + i,
                 $"Question {i}: which statement about topic {i} is correct?" + (i % 4 == 0 ? " This one has a longer stem so that the card height changes between questions and the transition has to cope with different sizes." : ""),
                 $"Option A for {i}", $"Option B for {i}", $"Option C for {i}" + (i % 3 == 0 ? " with a longer explanation that wraps onto a second line on most screens" : ""), $"Option D for {i}", i)).ToList(),
-            "token", "UI animation test", "Test student", false, new List<SavedAnswerItem>(), DateTime.UtcNow);
+            "UI animation test", "Test student", false, new List<SavedAnswerItem>(), DateTime.UtcNow, "TEST-001");
 
         var form = new ExamForm(start, "UI animation test", "Test student");
         var t = new Driver(form, shots);
@@ -73,6 +73,7 @@ internal static class UiAnimationTest
         results.Add(("Submit shows the confirmation dialog", t.SubmitDialogShown, t.SubmitDialogText));
         results.Add(("Confirmation shows no marks, percentage or pass/fail", t.SubmitDialogShown && t.SubmitShowsNoMarks, t.SubmitDialogText));
         results.Add(("Exactly one submit reached the server", server.Submits == 1, $"{server.Submits}"));
+        results.Add(("Exam requests send no token and include the roll number", server.BadRequests == 0, $"{server.BadRequests} rejected"));
         var markFields = typeof(ExamSubmitResponse).GetProperties().Select(x => x.Name)
             .Where(n => n.Contains("Correct") || n.Contains("Score") || n.Contains("Percent") || n.Contains("Pass")).ToList();
         results.Add(("Submit receipt type carries no marks", markFields.Count == 0, string.Join(", ", markFields)));
@@ -138,7 +139,7 @@ internal static class UiAnimationTest
             Capture(new FormLogin(), "08-admin-login"); // server is stopped: shows the connection banner, no dialog
 
             // The console itself would load pages from the server, so host just its sidebar.
-            using var shell = new Admin.AdminShellForm(new AdminLoginResult("t", "admin", DateTime.UtcNow.AddHours(1)));
+            using var shell = new Admin.AdminShellForm(new AdminLoginResult(1, "admin"));
             var sidebar = (Control)typeof(Admin.AdminShellForm).GetMethod("BuildSidebar", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(shell, null)!;
             var host = new Form { FormBorderStyle = FormBorderStyle.None, ClientSize = Theme.S(new Size(244, 760)), ShowInTaskbar = false };
             sidebar.Dock = DockStyle.Fill;
@@ -445,6 +446,7 @@ internal static class UiAnimationTest
         public ConcurrentDictionary<int, string> Latest { get; } = new();
         public int OtherRequests;
         public int Submits;
+        public int BadRequests;
 
         public FakeServer(int port) => listener.Prefixes.Add($"http://localhost:{port}/");
 
@@ -461,6 +463,20 @@ internal static class UiAnimationTest
                     {
                         using var reader = new StreamReader(ctx.Request.InputStream);
                         var body = await reader.ReadToEndAsync();
+
+                        // Token authentication was removed: exam calls must carry no token headers
+                        // and must identify the attempt by sessionId + rollNumber.
+                        bool examCall = ctx.Request.Url!.AbsolutePath.Contains("/api/sessions/");
+                        if (examCall && (ctx.Request.Headers["Authorization"] != null
+                                         || ctx.Request.Headers["X-Session-Token"] != null
+                                         || !body.Contains("\"rollNumber\":\"TEST-001\"")))
+                        {
+                            Interlocked.Increment(ref BadRequests);
+                            ctx.Response.StatusCode = 400;
+                            ctx.Response.Close();
+                            return;
+                        }
+
                         if (ctx.Request.Url!.AbsolutePath.EndsWith("/api/sessions/answer"))
                         {
                             int delay; lock (random) delay = random.Next(80, 350);

@@ -8,7 +8,9 @@ public record StudentDto(
     string RollNumber,
     string Department,
     string Semester,
-    bool IsActive
+    bool IsActive,
+    string Email = "",
+    DateTime? CreatedAtUtc = null
 );
 
 // Optional fields are nullable so [ApiController] validation does not treat them as required.
@@ -16,7 +18,8 @@ public record SaveStudentRequest(
     string FullName,
     string RollNumber,
     string? Department = null,
-    string? Semester = null
+    string? Semester = null,
+    string? Email = null
 );
 
 /// <summary>Student portal sign-in: the server looks the roll number up; the client never downloads the student list.</summary>
@@ -49,7 +52,9 @@ public record QuestionAdminDto(
     string Subject,
     string Topic,
     string Difficulty,
-    bool IsActive
+    bool IsActive,
+    string Explanation = "",
+    DateTime? CreatedAtUtc = null
 );
 
 public record SaveQuestionRequest(
@@ -61,7 +66,8 @@ public record SaveQuestionRequest(
     string CorrectOption,
     string? Subject = null,
     string? Topic = null,
-    string? Difficulty = "Basic"
+    string? Difficulty = "Basic",
+    string? Explanation = null
 );
 
 public record BulkQuestionRequest(
@@ -89,7 +95,10 @@ public record ExamDto(
     decimal PassingPercentage = 50,
     string AccessCode = "",
     int Attempts = 0,
-    DateTime CreatedAtUtc = default
+    DateTime CreatedAtUtc = default,
+    string Difficulty = "",
+    DateTime? AvailableFromUtc = null,
+    DateTime? AvailableUntilUtc = null
 );
 
 public record SaveExamRequest(
@@ -98,7 +107,10 @@ public record SaveExamRequest(
     int DurationMinutes,
     decimal MarksPerQuestion,
     string? Subject = null,
-    decimal? PassingPercentage = null
+    decimal? PassingPercentage = null,
+    string? Difficulty = null,
+    DateTime? AvailableFromUtc = null,
+    DateTime? AvailableUntilUtc = null
 );
 
 /// <summary>Published exam as shown in the student portal (no access code).</summary>
@@ -109,7 +121,8 @@ public record AvailableExamDto(
     int QuestionCount,
     int DurationMinutes,
     decimal MarksPerQuestion,
-    bool RequiresAccessCode
+    bool RequiresAccessCode,
+    DateTime? AvailableUntilUtc = null
 );
 
 // ---------------------------------------------------------------- Exam sessions
@@ -132,28 +145,32 @@ public record StartExamResponse(
     int SessionId,
     DateTime EndsAtUtc,
     IReadOnlyList<ExamQuestionDto> Questions,
-    string AccessToken = "",
     string ExamTitle = "",
     string StudentName = "",
     bool Resumed = false,
     IReadOnlyList<SavedAnswerDto>? SavedAnswers = null,
-    DateTime ServerTimeUtc = default
+    DateTime ServerTimeUtc = default,
+    string RollNumber = ""
 );
 
-/// <summary>Answer autosave. The session token is sent in the X-Session-Token header.</summary>
+/// <summary>
+/// Answer autosave. The attempt is identified by its session id plus the roll number of the
+/// student it belongs to (no token or special header is needed).
+/// </summary>
 public record SaveAnswerRequest(
     int SessionId,
+    string RollNumber,
     int QuestionId,
     string SelectedOption
 );
 
-/// <summary>Exam submission. The session token is sent in the X-Session-Token header.</summary>
-public record SubmitExamRequest(int SessionId);
+/// <summary>Exam submission, identified by session id plus the student's roll number.</summary>
+public record SubmitExamRequest(int SessionId, string RollNumber);
 
 /// <summary>
 /// Submission receipt for the student's PC. Deliberately contains no marks (no correct count, score,
 /// percentage or pass/fail): the attempt is still graded and stored, and results are released to
-/// administrators only, through the admin-only Results endpoints.
+/// administrators only, through the Results endpoints used by the administration console.
 /// </summary>
 public record SubmitExamResponse(
     int SessionId,
@@ -167,11 +184,12 @@ public record SubmitExamResponse(
 
 public record AdminLoginRequest(string Username, string Password);
 
-public record AdminLoginResponse(string Token, string Username, DateTime ExpiresAtUtc);
+/// <summary>Result of a successful username/password check. No token is issued.</summary>
+public record AdminLoginResponse(int AdminId, string Username);
 
 public record AdminSetupStatus(bool SetupRequired);
 
-public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
+public record ChangePasswordRequest(string Username, string CurrentPassword, string NewPassword);
 
 public record CreateAdminRequest(string Username, string Password);
 
@@ -208,3 +226,141 @@ public record DashboardStatsDto(
 );
 
 public record AuditLogDto(long Id, DateTime AtUtc, string Actor, string Action, string Details, string IpAddress);
+
+// ---------------------------------------------------------------- Data management: import
+
+/// <summary>One data row read from an import file. Values are keyed by the file's column headers.</summary>
+public record ImportRowDto(int RowNumber, Dictionary<string, string?> Values);
+
+/// <summary>
+/// Rows read by the admin console from an Excel, CSV or JSON file. The server maps the columns,
+/// validates every row and (for commit) inserts the valid ones in one transaction.
+/// </summary>
+public record ImportRequest(
+    string EntityType,
+    string FileName,
+    string FileType,
+    string? FileHash,
+    List<ImportRowDto> Rows
+);
+
+/// <summary>Valid = will be inserted; Invalid = has errors; Duplicate = repeats a row in the file or a record already in the database.</summary>
+public record ImportRowResult(int RowNumber, string Status, IReadOnlyList<string> Messages, string Summary);
+
+public record ImportPreviewDto(
+    string EntityType,
+    int TotalRows,
+    int ValidRows,
+    int InvalidRows,
+    int DuplicateRows,
+    int ToInsert,
+    int ToSkip,
+    IReadOnlyList<string> MappedColumns,
+    IReadOnlyList<string> MissingColumns,
+    IReadOnlyList<string> IgnoredColumns,
+    IReadOnlyList<ImportRowResult> Rows,
+    DateTime? PreviouslyImportedAtUtc
+);
+
+public record ImportResultDto(
+    int ImportId,
+    string Status,
+    string Message,
+    int TotalRows,
+    int InsertedRows,
+    int FailedRows,
+    int DuplicateRows,
+    int SkippedRows,
+    IReadOnlyList<ImportRowResult> Rows
+);
+
+public record ImportBatchDto(
+    int Id,
+    DateTime AtUtc,
+    string Actor,
+    string EntityType,
+    string FileName,
+    string FileType,
+    int TotalRows,
+    int InsertedRows,
+    int FailedRows,
+    int DuplicateRows,
+    int SkippedRows,
+    string Status,
+    string Message
+);
+
+public record ImportBatchDetailDto(ImportBatchDto Batch, IReadOnlyList<ImportRowResult> Errors);
+
+// ---------------------------------------------------------------- Data management: catalog & summary
+
+public record CatalogItemDto(string Name, int Total, int Active, int UsedByExams = 0, string Parent = "");
+
+public record CatalogDto(
+    IReadOnlyList<CatalogItemDto> Subjects,
+    IReadOnlyList<CatalogItemDto> Categories,
+    IReadOnlyList<CatalogItemDto> Difficulties,
+    IReadOnlyList<CatalogItemDto> Departments,
+    IReadOnlyList<CatalogItemDto> Classes
+);
+
+/// <summary>Kind: Subject, Category, Department or Class. Renaming onto an existing name merges the two.</summary>
+public record CatalogRenameRequest(string Kind, string From, string To, string? Subject = null);
+
+public record CatalogRenameResult(int RecordsUpdated, int ExamsUpdated);
+
+public record EntityCountDto(string Entity, int Total, int Active, int AddedLast7Days);
+
+public record DataSummaryDto(
+    IReadOnlyList<EntityCountDto> Entities,
+    int ImportsTotal,
+    int ImportedRecords,
+    int FailedImportRows,
+    int DuplicateImportRows,
+    int ImportsLast7Days,
+    IReadOnlyList<ImportBatchDto> RecentImports
+);
+
+/// <summary>Bulk activate/deactivate/delete of selected records.</summary>
+public record BulkIdsRequest(List<int> Ids);
+
+public record BulkResultDto(int Requested, int Updated, int Skipped, IReadOnlyList<string> Messages);
+
+// ---------------------------------------------------------------- Clear entire question bank
+
+/// <summary>Counts over the WHOLE question bank (not a page or a filter), shown before clearing it.</summary>
+public record QuestionBankSummaryDto(
+    int Total,
+    int Active,
+    int Inactive,
+    int UsedInAttempts,
+    int Unused,
+    int PublishedExams
+);
+
+/// <summary>
+/// Mode "DeactivateAll": every active question is deactivated (nothing is deleted).
+/// Mode "DeleteUnused": questions never used by an exam attempt are permanently deleted; questions used
+/// by attempts are kept and deactivated. Confirm must be true (guards against accidental calls).
+/// </summary>
+public record ClearQuestionBankRequest(string Mode, bool Confirm);
+
+public record ClearQuestionBankResultDto(
+    string Mode,
+    int TotalBefore,
+    int Deleted,
+    int Deactivated,
+    int Skipped,
+    int Remaining,
+    IReadOnlyList<string> Messages
+);
+
+/// <summary>
+/// Sets the difficulty of many questions at once: either the given question ids, or every question
+/// of a subject whose category is in Categories ("(none)" = no category). Difficulty accepts the
+/// stored names and the import aliases (Easy / Normal / Hard...).
+/// </summary>
+public record BulkDifficultyRequest(string Difficulty, List<int>? Ids = null, string? Subject = null, List<string>? Categories = null);
+
+/// <summary>Result of DELETE api/exams/{id}. Mode: "Deleted" (row removed, no attempts) or "Archived" (attempts kept, exam hidden).</summary>
+public record ExamDeleteResultDto(int ExamId, string Title, string Mode, int AttemptsKept);

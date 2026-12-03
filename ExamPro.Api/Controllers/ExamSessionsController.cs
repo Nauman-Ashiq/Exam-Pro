@@ -1,7 +1,6 @@
 using ExamPro.Api.Contracts;
 using ExamPro.Api.Data;
 using ExamPro.Api.Models;
-using ExamPro.Api.Security;
 using ExamPro.Api.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -10,10 +9,8 @@ using Microsoft.EntityFrameworkCore;
 namespace ExamPro.Api.Controllers;
 
 [Route("api/sessions")]
-public class ExamSessionsController(ExamDbContext db, AuditService audit) : ApiControllerBase
+public class ExamSessionsController(ExamDbContext db, AuditService audit, RollNumberQuestionRule rollRule) : ApiControllerBase
 {
-    public const string SessionTokenHeader = "X-Session-Token";
-
     // Network latency allowance for answers sent in the last moments of the exam.
     private static readonly TimeSpan AnswerGrace = TimeSpan.FromSeconds(5);
     private static readonly string[] Options = { "A", "B", "C", "D" };
@@ -22,6 +19,7 @@ public class ExamSessionsController(ExamDbContext db, AuditService audit) : ApiC
     /// Starts an exam, or resumes the student's unfinished attempt (e.g. after a PC restart).
     /// One attempt per student per exam: a submitted attempt cannot be started again
     /// unless an administrator voids it.
+    /// Later calls (answer, submit) identify the attempt by SessionId + RollNumber; no token is used.
     /// </summary>
     [HttpPost("start"), EnableRateLimiting("public")]
     public async Task<IActionResult> Start(StartExamRequest request)
@@ -30,8 +28,19 @@ public class ExamSessionsController(ExamDbContext db, AuditService audit) : ApiC
         var student = await db.Students.FirstOrDefaultAsync(s => s.RollNumber == roll && s.IsActive);
         if (student is null) return Fail(404, "No active student was found with this roll number.");
 
-        var exam = await db.Exams.FirstOrDefaultAsync(e => e.Id == request.ExamId && e.IsPublished);
+        var exam = await db.Exams.FirstOrDefaultAsync(e => e.Id == request.ExamId && e.IsPublished && e.DeletedAtUtc == null);
         if (exam is null) return Fail(404, "This exam is not available.");
+
+        // Exam schedule: new attempts only inside the availability window (an attempt already
+        // started may still be resumed until its own time runs out).
+        var opensAt = exam.AvailableFromUtc;
+        var closesAt = exam.AvailableUntilUtc;
+        bool hasOpenAttempt = await db.ExamSessions.AnyAsync(s =>
+            s.ExamId == exam.Id && s.StudentId == student.Id && s.Status == SessionStatus.InProgress);
+        if (!hasOpenAttempt && opensAt.HasValue && DateTime.UtcNow < opensAt.Value)
+            return Fail(403, $"This exam opens at {opensAt.Value.ToLocalTime():dd MMM yyyy HH:mm}.");
+        if (!hasOpenAttempt && closesAt.HasValue && DateTime.UtcNow >= closesAt.Value)
+            return Fail(403, "This exam has closed.");
 
         if (!string.IsNullOrEmpty(exam.AccessCode) &&
             !string.Equals(Clean(request.AccessCode), exam.AccessCode, StringComparison.OrdinalIgnoreCase))
@@ -73,16 +82,12 @@ public class ExamSessionsController(ExamDbContext db, AuditService audit) : ApiC
             return Fail(409, "Your time for this exam has ended. It was submitted automatically.");
         }
 
-        var token = TokenHelper.NewToken();
         bool resumed = active is not null;
         List<ExamQuestionDto> questions;
         List<SavedAnswerDto> saved = new();
 
         if (active is not null)
         {
-            // Resume: a new token locks out whichever client held the old one.
-            active.AccessToken = TokenHelper.HashToken(token);
-
             questions = await (
                 from sq in db.ExamSessionQuestions
                 join q in db.Questions on sq.QuestionId equals q.Id
@@ -100,8 +105,10 @@ public class ExamSessionsController(ExamDbContext db, AuditService audit) : ApiC
         }
         else
         {
-            var pool = db.Questions.Where(q => q.IsActive);
-            if (!string.IsNullOrEmpty(exam.Subject)) pool = pool.Where(q => q.Subject == exam.Subject);
+            // Which questions this student may get is decided here, on the server, from the roll number
+            // stored in the database (e.g. roll numbers starting "26" -> Fundamentals of C++ only).
+            bool restricted = rollRule.AppliesTo(student.RollNumber);
+            var pool = rollRule.PoolFor(db, exam, student.RollNumber);
 
             // Random selection runs in SQL (ORDER BY NEWID()), not in memory.
             var selected = await pool
@@ -111,15 +118,16 @@ public class ExamSessionsController(ExamDbContext db, AuditService audit) : ApiC
                 .ToListAsync();
 
             if (selected.Count < exam.QuestionCount)
-                return Fail(400, "Not enough active questions are available for this exam. Please inform your invigilator.");
+                return Fail(400, restricted
+                    ? $"Not enough active {rollRule.PoolName} questions are available for this exam ({selected.Count} of {exam.QuestionCount}). Please inform your invigilator."
+                    : "Not enough active questions are available for this exam. Please inform your invigilator.");
 
             active = new ExamSession
             {
                 ExamId = exam.Id,
                 StudentId = student.Id,
                 StartedAtUtc = now,
-                EndsAtUtc = now.AddMinutes(exam.DurationMinutes),
-                AccessToken = TokenHelper.HashToken(token)
+                EndsAtUtc = now.AddMinutes(exam.DurationMinutes)
             };
             db.ExamSessions.Add(active);
             await db.SaveChangesAsync();
@@ -135,21 +143,23 @@ public class ExamSessionsController(ExamDbContext db, AuditService audit) : ApiC
                 .Select((q, index) => new ExamQuestionDto(q.Id, q.Text, q.OptionA, q.OptionB, q.OptionC, q.OptionD, index + 1))
                 .ToList();
 
-            audit.Record("Session.Start", $"Session #{active.Id}, exam #{exam.Id}", student.RollNumber);
+            audit.Record("Session.Start",
+                $"Session #{active.Id}, exam #{exam.Id}" + (restricted ? $", questions from {rollRule.PoolName} only (roll number starts with {rollRule.RollPrefix})" : ""),
+                student.RollNumber);
         }
 
         await db.SaveChangesAsync();
         await tx.CommitAsync();
 
-        return Ok(new StartExamResponse(active.Id, active.EndsAtUtc, questions, token,
-            exam.Title, student.FullName, resumed, saved, DateTime.UtcNow));
+        return Ok(new StartExamResponse(active.Id, active.EndsAtUtc, questions,
+            exam.Title, student.FullName, resumed, saved, DateTime.UtcNow, student.RollNumber));
     }
 
     [HttpPost("answer")]
     public async Task<IActionResult> SaveAnswer(SaveAnswerRequest request)
     {
-        var session = await FindSessionAsync(request.SessionId);
-        if (session is null) return Fail(401, "This exam session is not valid on this computer. Please sign in again.");
+        var session = await FindSessionAsync(request.SessionId, request.RollNumber);
+        if (session is null) return Fail(404, SessionNotFound);
         if (session.Status != SessionStatus.InProgress) return Fail(409, "This exam has already been submitted.");
         if (DateTime.UtcNow > session.EndsAtUtc + AnswerGrace) return Fail(400, "Exam time has expired.");
 
@@ -199,8 +209,8 @@ public class ExamSessionsController(ExamDbContext db, AuditService audit) : ApiC
     [HttpPost("submit")]
     public async Task<IActionResult> Submit(SubmitExamRequest request)
     {
-        var session = await FindSessionAsync(request.SessionId);
-        if (session is null) return Fail(401, "This exam session is not valid on this computer. Please sign in again.");
+        var session = await FindSessionAsync(request.SessionId, request.RollNumber);
+        if (session is null) return Fail(404, SessionNotFound);
 
         var exam = await db.Exams.FindAsync(session.ExamId);
         if (exam is null) return Fail(404, "Exam record not found.");
@@ -232,12 +242,20 @@ public class ExamSessionsController(ExamDbContext db, AuditService audit) : ApiC
         return Ok(new SubmitExamResponse(session.Id, session.Status, answered, total, session.SubmittedAtUtc));
     }
 
-    private async Task<ExamSession?> FindSessionAsync(int sessionId)
-    {
-        var token = Request.Headers[SessionTokenHeader].ToString();
-        if (string.IsNullOrWhiteSpace(token)) return null;
+    private const string SessionNotFound =
+        "This exam session was not found for this roll number. Please sign in again.";
 
-        var hash = TokenHelper.HashToken(token.Trim());
-        return await db.ExamSessions.FirstOrDefaultAsync(s => s.Id == sessionId && s.AccessToken == hash);
+    /// <summary>Finds an exam attempt by its id and the roll number of the student who owns it.</summary>
+    private async Task<ExamSession?> FindSessionAsync(int sessionId, string? rollNumber)
+    {
+        var roll = Clean(rollNumber);
+        if (roll.Length == 0) return null;
+
+        return await (
+            from s in db.ExamSessions
+            join st in db.Students on s.StudentId equals st.Id
+            where s.Id == sessionId && st.RollNumber == roll
+            select s)
+            .FirstOrDefaultAsync();
     }
 }

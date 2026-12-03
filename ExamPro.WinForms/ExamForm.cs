@@ -15,7 +15,7 @@ public partial class ExamForm : Form
     private readonly int sessionId;
     private readonly DateTime endsAtUtc;
     private readonly List<ExamQuestionItem> questions;
-    private readonly string accessToken;
+    private readonly string rollNumber;
     private readonly string examTitle;
     private readonly string studentName;
 
@@ -87,7 +87,8 @@ public partial class ExamForm : Form
         sessionId = start.SessionId;
         endsAtUtc = start.EndsAtUtc;
         questions = start.Questions;
-        accessToken = start.AccessToken;
+        // The attempt is identified on the server by session id + roll number (no token).
+        rollNumber = start.RollNumber;
         this.examTitle = string.IsNullOrWhiteSpace(start.ExamTitle) ? examTitle : start.ExamTitle;
         this.studentName = string.IsNullOrWhiteSpace(start.StudentName) ? studentName : start.StudentName;
         clockOffset = start.ServerTimeUtc == default ? TimeSpan.Zero : start.ServerTimeUtc - DateTime.UtcNow;
@@ -688,10 +689,10 @@ public partial class ExamForm : Form
                 new
                 {
                     sessionId = sessionId,
+                    rollNumber = rollNumber,
                     questionId = questionId,
                     selectedOption = selectedOption
-                },
-                accessToken);
+                });
 
             // Mark confirmed saved on server
             confirmedAnswers[questionId] = selectedOption;
@@ -749,7 +750,7 @@ public partial class ExamForm : Form
 
     // The server no longer accepts this attempt (submitted elsewhere, voided, or reopened on another PC).
     private static bool IsTerminal(ApiException ex) =>
-        ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Conflict;
+        ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict;
 
     private void EndBecauseSessionClosed(ApiException ex)
     {
@@ -1026,9 +1027,9 @@ public partial class ExamForm : Form
                 "api/sessions/submit",
                 new
                 {
-                    sessionId = sessionId
-                },
-                accessToken);
+                    sessionId = sessionId,
+                    rollNumber = rollNumber
+                });
 
             if (result == null)
                 throw new ApiException("No submission result received.");

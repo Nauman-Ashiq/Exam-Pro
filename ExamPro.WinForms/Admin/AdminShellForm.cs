@@ -7,34 +7,28 @@ using ExamPro.WinForms.Ui;
 
 namespace ExamPro.WinForms.Admin;
 
-/// <summary>Sign-in → console loop. Returns when the administrator signs out or cancels.</summary>
+/// <summary>Sign-in → console. Returns when the administrator signs out or cancels.</summary>
 public static class AdminLauncher
 {
     public static void Run(IWin32Window? owner)
     {
-        while (true)
+        AdminLoginResult? session;
+        using (var login = new FormLogin())
         {
-            AdminLoginResult? session;
-            using (var login = new FormLogin())
-            {
-                if (login.ShowDialog(owner) != DialogResult.OK || login.Session == null) return;
-                session = login.Session;
-            }
+            if (login.ShowDialog(owner) != DialogResult.OK || login.Session == null) return;
+            session = login.Session;
+        }
 
-            ApiClient.AdminToken = session.Token;
-            DialogResult result;
-            try
-            {
-                using var shell = new AdminShellForm(session);
-                result = shell.ShowDialog(owner);
-            }
-            finally
-            {
-                ApiClient.AdminToken = null;
-            }
-
-            // Retry = the sign-in expired: show the sign-in screen again. Anything else ends the console.
-            if (result != DialogResult.Retry) return;
+        // Only used to label audit entries; no token is sent to the API.
+        ApiClient.CurrentAdmin = session.Username;
+        try
+        {
+            using var shell = new AdminShellForm(session);
+            shell.ShowDialog(owner);
+        }
+        finally
+        {
+            ApiClient.CurrentAdmin = null;
         }
     }
 }
@@ -52,7 +46,6 @@ public sealed class AdminShellForm : Form
     private readonly List<(SidebarButton Button, Func<AdminPage> Factory)> navigation = new();
     private readonly Dictionary<SidebarButton, AdminPage> pages = new();
     private AdminPage? currentPage;
-    private bool signingOut;
     private readonly ContentTransition pageTransition;
 
     public AdminShellForm(AdminLoginResult session)
@@ -112,7 +105,6 @@ public sealed class AdminShellForm : Form
         root.Controls.Add(main, 1, 0);
         Controls.Add(root);
 
-        ApiClient.AdminSessionExpired += OnSessionExpired;
         Shown += (_, _) => Navigate(navigation[0].Button);
     }
 
@@ -135,7 +127,7 @@ public sealed class AdminShellForm : Form
         actions.Margin = new Padding(0, Theme.S(12), 0, 0);
         var changePassword = SidebarLink("Change password", () =>
         {
-            using var dialog = new ChangePasswordDialog();
+            using var dialog = new ChangePasswordDialog(session.Username);
             if (dialog.ShowDialog(this) == DialogResult.OK)
                 Dialogs.Info(this, "Your password has been changed.");
         });
@@ -149,28 +141,41 @@ public sealed class AdminShellForm : Form
         var divider = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = Theme.SidebarHover };
 
         // Navigation (Dock=Top items stack in reverse order of adding)
-        var nav = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sidebar };
-        var items = new (string Text, string Glyph, Func<AdminPage> Factory)[]
+        var nav = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sidebar, AutoScroll = true };
+        // Factory == null marks a section heading.
+        var items = new (string Text, string Glyph, Func<AdminPage>? Factory)[]
         {
+            ("MENU", "", null),
             ("Dashboard", Icons.Home, () => new DashboardPage()),
             ("Students", Icons.People, () => new StudentsPage()),
             ("Question bank", Icons.Library, () => new QuestionsPage()),
             ("Exams", Icons.Exam, () => new ExamsPage()),
             ("Results", Icons.Chart, () => new ResultsPage()),
+            ("DATA", "", null),
+            ("Data management", DataIcons.Database, () => new DataManagementPage()),
+            ("Import center", DataIcons.Upload, () => new ImportCenterPage()),
+            ("Export center", DataIcons.Download, () => new ExportCenterPage()),
+            ("Import history", DataIcons.Table, () => new ImportHistoryPage()),
+            ("Catalog", DataIcons.Tag, () => new CatalogPage()),
+            ("SYSTEM", "", null),
             ("Audit log", Icons.History, () => new AuditPage()),
             ("Administrators", Icons.Shield, () => new AdminsPage()),
         };
 
-        var section = new Label { Text = "MENU", Font = Theme.Caption, ForeColor = Theme.SidebarMuted, Dock = DockStyle.Top, Height = Theme.S(30), Padding = Theme.S(24, 8, 0, 0) };
+        // Dock=Top items stack in reverse order of adding.
         for (int i = items.Length - 1; i >= 0; i--)
         {
             var (text, glyph, factory) = items[i];
+            if (factory == null)
+            {
+                nav.Controls.Add(new Label { Text = text, Font = Theme.Caption, ForeColor = Theme.SidebarMuted, Dock = DockStyle.Top, Height = Theme.S(30), Padding = Theme.S(24, 10, 0, 0) });
+                continue;
+            }
             var button = new SidebarButton(text, glyph);
             button.Click += (_, _) => Navigate(button);
             nav.Controls.Add(button);
             navigation.Insert(0, (button, factory));
         }
-        nav.Controls.Add(section);
 
         var brand = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Theme.S(68), BackColor = Theme.Sidebar, Padding = Theme.S(20, 0, 0, 0), WrapContents = false };
         brand.Controls.Add(new LogoMark(42) { Margin = new Padding(0, 0, Theme.S(10), 0) });
@@ -250,29 +255,10 @@ public sealed class AdminShellForm : Form
     private async Task SignOutAsync()
     {
         if (!Dialogs.Confirm(this, "Sign out of the administration console?", "Sign out")) return;
-        signingOut = true;
-        try
-        {
-            await ApiClient.PostNoResult("api/admin/logout", null);
-        }
-        catch (ApiException)
-        {
-            // Token already invalid or server unreachable: signing out locally is enough.
-        }
+        // Nothing to revoke on the server: signing out just closes the console.
         DialogResult = DialogResult.OK;
         Close();
-    }
-
-    private void OnSessionExpired(object? sender, EventArgs e)
-    {
-        if (signingOut || IsDisposed) return;
-        signingOut = true;
-        BeginInvoke(() =>
-        {
-            Dialogs.Warning(this, "Your sign-in has expired. Please sign in again.", "Signed out");
-            DialogResult = DialogResult.Retry;
-            Close();
-        });
+        await Task.CompletedTask;
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -285,11 +271,6 @@ public sealed class AdminShellForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    protected override void OnFormClosed(FormClosedEventArgs e)
-    {
-        ApiClient.AdminSessionExpired -= OnSessionExpired;
-        base.OnFormClosed(e);
-    }
 }
 
 /// <summary>
@@ -321,10 +302,14 @@ public abstract class AdminPage : UserControl
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         Toolbar = UiFactory.Row();
+        Toolbar.WrapContents = true;
+        Toolbar.Dock = DockStyle.Fill;
         Toolbar.Margin = new Padding(0, 0, 0, Theme.S(12));
         layout.Controls.Add(Toolbar, 0, 0);
 
         ToolbarRight = UiFactory.Row();
+        ToolbarRight.WrapContents = true;
+        ToolbarRight.Dock = DockStyle.Fill;
         ToolbarRight.Margin = new Padding(0, 0, 0, Theme.S(12));
         ToolbarRight.Visible = false;
         ToolbarRight.ControlAdded += (_, _) => ToolbarRight.Visible = true;

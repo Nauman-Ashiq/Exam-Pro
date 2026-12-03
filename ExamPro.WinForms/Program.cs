@@ -5,6 +5,7 @@ using System.Net;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using ExamPro.WinForms.Admin;
+using ExamPro.WinForms.Files;
 using ExamPro.WinForms.Ui;
 
 namespace ExamPro.WinForms;
@@ -24,6 +25,51 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--test")
         {
             return RunVerificationTests(args.Skip(1).ToArray());
+        }
+
+        if (args.Length > 0 && args[0] == "--data-test")
+        {
+            return RunDataTests();
+        }
+
+        if (args.Length > 1 && args[0] == "--import-questions")
+        {
+            try { return Task.Run(() => QuestionFileImport.RunAsync(args.Skip(1).ToArray())).GetAwaiter().GetResult(); }
+            catch (Exception ex) { Console.WriteLine("Import failed: " + ex.Message); return 1; }
+        }
+
+        if (args.Length > 1 && args[0] == "--import-students")
+        {
+            try { return Task.Run(() => StudentBatchImport.RunAsync(args.Skip(1).ToArray())).GetAwaiter().GetResult(); }
+            catch (Exception ex) { Console.WriteLine("Import failed: " + ex.Message); return 1; }
+        }
+
+        if (args.Length > 0 && args[0] == "--clear-bank-test")
+        {
+            return RunDataTests(clearBank: true);
+        }
+
+        if (args.Length > 1 && args[0] == "--exam-editor-screen")
+        {
+            return ScreenCapture.RunExamEditorScreens(args[1]);
+        }
+
+        if (args.Length > 1 && args[0] == "--exam-screen")
+        {
+            int Arg(int i, int fallback) => args.Length > i && int.TryParse(args[i], out var v) ? v : fallback;
+            return ScreenCapture.RunExamScreen(args[1], Arg(2, 50), Arg(3, 1920), Arg(4, 1080));
+        }
+
+        if (args.Length > 1 && args[0] == "--screens")
+        {
+            return ScreenCapture.Run(args[1], args.Length > 2 ? args[2] : null);
+        }
+
+        if (args.Length > 1 && args[0] == "--write-templates")
+        {
+            DataModuleTests.WriteTemplates(args[1]);
+            Console.WriteLine($"Templates written to {Path.GetFullPath(args[1])}");
+            return 0;
         }
 
         if (args.Length > 0 && args[0] == "--ui-test")
@@ -128,14 +174,24 @@ internal static class Program
             // Test 7: Progress Summary counts
             tracker.UpdateCounts(4, 4);
 
-            // Test 8: Responsiveness (Horizontal vs 5x4 Grid layout)
+            // Test 8: Responsiveness (question numbers in horizontal rows across the full width)
             tracker.Width = 1200;
             int heightHorizontal = tracker.GetPreferredHeight();
-            Assert("Horizontal layout preferred height is ~138px", heightHorizontal < 200, $"Height: {heightHorizontal}");
+            Assert("20 questions at 1200px fit in one horizontal row", tracker.RowCount == 1 && heightHorizontal < 200, $"rows {tracker.RowCount}, height {heightHorizontal}");
 
             tracker.Width = 650;
             int heightGrid = tracker.GetPreferredHeight();
-            Assert("Responsive compact 5x4 grid layout activated for narrow width", heightGrid > 200, $"Height: {heightGrid}");
+            Assert("Narrow width wraps into more horizontal rows (taller), not a 5-column box",
+                tracker.RowCount == 2 && heightGrid > heightHorizontal, $"rows {tracker.RowCount}, height {heightGrid}");
+
+            using (var wide = new McqProgressTracker { Width = 1850, Height = 300 })
+            {
+                wide.SetQuestionCount(50);
+                Assert("50 questions on a wide screen: 2 horizontal rows of 25", wide.RowCount == 2, $"rows {wide.RowCount}");
+                Assert("50 questions: whole tracker fits in its preferred height (nothing cut off)", wide.GetPreferredHeight() < 230, $"height {wide.GetPreferredHeight()}");
+                wide.Width = 1100;
+                Assert("50 questions at 1100px: still horizontal rows (25 per row max 3 rows)", wide.RowCount is 2 or 3, $"rows {wide.RowCount}");
+            }
 
             // Test 9/10: Rendering to Bitmap
             using (var bmp = new Bitmap(1200, heightHorizontal))
@@ -163,25 +219,53 @@ internal static class Program
             // Test 12: CSV import parsing
             var csv = Csv.Parse("﻿Text,OptionA,OptionB,OptionC,OptionD,CorrectOption,Subject\n\"Pick, \"\"one\"\"\",1,2,3,4,b,Math\r\n\n,1,2,3,4,A,Math\n");
             Assert("CSV parser handles BOM, quotes, commas and blank lines", csv.Count == 3 && csv[1][0] == "Pick, \"one\"", $"rows={csv.Count}");
-            var (imported, importErrors) = QuestionCsv.Read("Text,OptionA,OptionB,OptionC,OptionD,CorrectOption\nQ1,a,b,c,d,b\n,a,b,c,d,A\nQ3,a,b,c,d,E\n");
-            Assert("Question CSV import accepts valid rows and reports bad ones",
-                imported.Count == 1 && imported[0].CorrectOption == "B" && importErrors.Count == 2, string.Join("; ", importErrors));
-            Assert("CSV export neutralises spreadsheet formulas", Csv.Escape("=HYPERLINK(1)") == "'=HYPERLINK(1)");
+
+            // Test 12b: Data Management file formats (Excel, CSV, JSON, PDF, templates)
+            DataModuleTests.RunOffline((name, ok, detail) => Assert(name, ok, detail),
+                Path.Combine(Path.GetTempPath(), "examcore-tests-" + Environment.ProcessId));
 
             // Test 13: Every screen builds and renders offline (no server calls in constructors)
             Assert("Student portal builds and renders", RendersCleanly(new DashboardForm()));
             Assert("Admin sign-in builds and renders", RendersCleanly(new FormLogin()));
-            Assert("Admin console builds and renders", RendersCleanly(new AdminShellForm(new AdminLoginResult("t", "admin", DateTime.UtcNow.AddHours(1)))));
-            foreach (var page in new AdminPage[] { new DashboardPage(), new StudentsPage(), new QuestionsPage(), new ExamsPage(), new ResultsPage(), new AuditPage(), new AdminsPage() })
+            Assert("Admin console builds and renders", RendersCleanly(new AdminShellForm(new AdminLoginResult(1, "admin"))));
+            foreach (var page in new AdminPage[] { new DashboardPage(), new StudentsPage(), new QuestionsPage(), new ExamsPage(), new ResultsPage(), new AuditPage(), new AdminsPage(),
+                         new DataManagementPage(), new ImportCenterPage(), new ExportCenterPage(), new ImportHistoryPage(), new CatalogPage() })
                 Assert($"Admin page '{page.Title}' builds and renders", RendersCleanly(page));
             Assert("Student editor builds", RendersCleanly(new StudentEditorDialog(null)));
             Assert("Question editor builds", RendersCleanly(new QuestionEditorDialog(null, new[] { "C++" })));
             Assert("Exam editor builds", RendersCleanly(new ExamEditorDialog(null, new[] { "C++" })));
+            Assert("Exam editor offers C++ (Fundamentals), C++ (OOP) and C++ (DS)",
+                QuestionSets.All.Select(x => x.Name).SequenceEqual(new[] { "C++ (Fundamentals)", "C++ (OOP)", "C++ (DS)" }) &&
+                QuestionSets.Match("OOP C++", "Basic")?.Name == "C++ (Fundamentals)" &&
+                QuestionSets.Match("OOP C++", "Intermediate")?.Name == "C++ (OOP)" &&
+                QuestionSets.Match("OOP C++", "Advanced")?.Name == "C++ (DS)" &&
+                QuestionSets.Describe("OOP C++", "") == "C++ (all chapters)" && QuestionSets.Describe("", "") == "All subjects");
+            var draftExam = new ExamRow(7, "Draft exam", 10, 20, 1, false, "OOP C++", 50, "", 0, DateTime.UtcNow, "");
+            var publishedExam = draftExam with { Title = "Published exam", IsPublished = true, AccessCode = "ABC123" };
+            var attemptedExam = draftExam with { Title = "Attempted exam", Attempts = 3 };
+            using (var d = new ExamDeleteDialog(draftExam))
+                Assert("Delete exam dialog: a draft with no attempts can be deleted straight away", !d.RequiresAcknowledgement && d.DeleteEnabled && d.Text == "Delete exam?");
+            using (var d = new ExamDeleteDialog(publishedExam))
+            {
+                bool before = d.DeleteEnabled;
+                d.Acknowledge();
+                Assert("Delete exam dialog: a published exam needs the extra warning acknowledged first", d.RequiresAcknowledgement && !before && d.DeleteEnabled);
+            }
+            using (var d = new ExamDeleteDialog(attemptedExam))
+                Assert("Delete exam dialog: an exam with attempts also needs acknowledgement", d.RequiresAcknowledgement && !d.DeleteEnabled);
+            Assert("Delete exam dialog renders", RendersCleanly(new ExamDeleteDialog(publishedExam with { Attempts = 2 })));
+            Assert("Exam editor opens an existing C++ (OOP) exam",
+                RendersCleanly(new ExamEditorDialog(new ExamRow(9, "C++ (OOP) Examination", 50, 60, 1, false, "OOP C++", 50, "", 0, DateTime.UtcNow, "Intermediate"), new[] { "OOP C++" })));
+            Assert("Import wizard builds and renders (students)", RendersCleanly(new ImportWizardForm(ImportClient.Students)));
+            Assert("Import wizard builds and renders (questions)", RendersCleanly(new ImportWizardForm(ImportClient.Questions)));
+            Assert("Clear question bank dialog builds", RendersCleanly(new ClearQuestionBankDialog(new QuestionBankSummary(1000, 990, 10, 25, 975, 2))));
+            Assert("Set difficulty dialog builds", RendersCleanly(new DifficultyDialog(3, 300, "Ch 13, Ch 14, Ch 15")));
+            Assert("Catalog rename dialog builds", RendersCleanly(new CatalogRenameDialog("Subject", new CatalogItem("C++", 10, 9, 1), new[] { "C#" })));
 
             var sample = new ExamStartResponse(1, DateTime.UtcNow.AddMinutes(30),
                 Enumerable.Range(1, 20).Select(i => new ExamQuestionItem(i, $"Question {i}?", "A", "B", "C", "D", i)).ToList(),
-                "token", "Sample exam", "Sample student", true,
-                new() { new SavedAnswerItem(2, "C") }, DateTime.UtcNow);
+                "Sample exam", "Sample student", true,
+                new() { new SavedAnswerItem(2, "C") }, DateTime.UtcNow, "TEST-001");
             using (var exam = new ExamForm(sample, "Sample exam", "Sample student"))
             {
                 Assert("Exam window builds and renders", RendersCleanly(exam, dispose: false));
@@ -203,8 +287,7 @@ internal static class Program
                         {
                             var q1 = startResp.Questions[0];
                             await ApiClient.PostNoResult("api/sessions/answer",
-                                new { sessionId = startResp.SessionId, questionId = q1.QuestionId, selectedOption = "B" },
-                                startResp.AccessToken);
+                                new { sessionId = startResp.SessionId, rollNumber = startResp.RollNumber, questionId = q1.QuestionId, selectedOption = "B" });
                             Assert("Live API answer autosave succeeded", true);
                         }
                     }).GetAwaiter().GetResult();
@@ -225,6 +308,33 @@ internal static class Program
         Console.WriteLine("=================================================");
 
         Environment.Exit(failed == 0 ? 0 : 1);
+        return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>Live Data Management workflow against EXAMPRO_API_URL (use a test database: it adds records).</summary>
+    private static int RunDataTests(bool clearBank = false)
+    {
+        Console.WriteLine("=================================================");
+        Console.WriteLine($"  DATA MANAGEMENT LIVE TESTS against {ApiClient.BaseUrl}");
+        Console.WriteLine("=================================================");
+        int passed = 0, failed = 0;
+        void Assert(string name, bool ok, string detail = "")
+        {
+            Console.WriteLine(ok ? $" [PASS] {name}" : $" [FAIL] {name} - {detail}");
+            if (ok) passed++; else failed++;
+        }
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "examcore-live-" + Environment.ProcessId);
+            Task.Run(() => clearBank
+                ? DataModuleTests.RunClearBankAsync((n, ok, d) => Assert(n, ok, d), dir)
+                : DataModuleTests.RunLiveAsync((n, ok, d) => Assert(n, ok, d), dir)).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            Assert("Live data test ran without exceptions", false, ex.ToString());
+        }
+        Console.WriteLine($"RESULTS: {passed} PASSED, {failed} FAILED");
         return failed == 0 ? 0 : 1;
     }
 

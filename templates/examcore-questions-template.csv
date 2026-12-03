@@ -1,0 +1,2 @@
+﻿QuestionText,OptionA,OptionB,OptionC,OptionD,CorrectAnswer,Subject,Category,Difficulty,Explanation
+Which keyword declares a compile-time constant in C#?,static,const,readonly,var,B,C# Programming,Basics,Basic,const values are fixed at compile time; readonly is set at run time.

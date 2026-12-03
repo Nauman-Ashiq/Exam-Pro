@@ -8,7 +8,11 @@ public class Student
     public string RollNumber { get; set; } = "";
     public string Department { get; set; } = "";
     public string Semester { get; set; } = "";
+    public string Email { get; set; } = "";
     public bool IsActive { get; set; } = true;
+
+    // Null for students created before the Data Management module existed.
+    public DateTime? CreatedAtUtc { get; set; }
 }
 
 public class Question
@@ -28,7 +32,13 @@ public class Question
     public string Topic { get; set; } = "";
     public string Difficulty { get; set; } = "Basic";
 
+    // Optional explanation of the correct answer. Administrators only; never sent to students.
+    public string Explanation { get; set; } = "";
+
     public bool IsActive { get; set; } = true;
+
+    // Null for questions created before the Data Management module existed.
+    public DateTime? CreatedAtUtc { get; set; }
 }
 
 public class Exam
@@ -45,6 +55,17 @@ public class Exam
 
     public bool IsPublished { get; set; }
     public string AccessCode { get; set; } = "";
+
+    // Question selection: "" = any difficulty, otherwise only questions of this difficulty are drawn.
+    public string Difficulty { get; set; } = "";
+
+    // Availability window (exam schedule). Null = no limit on that side.
+    public DateTime? AvailableFromUtc { get; set; }
+    public DateTime? AvailableUntilUtc { get; set; }
+
+    // Soft delete: set when an exam that students have attempted is deleted. The exam is hidden from
+    // admins and students, but the row stays so its attempts and results remain complete.
+    public DateTime? DeletedAtUtc { get; set; }
 
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
@@ -76,7 +97,6 @@ public class ExamSession
     public int? TotalQuestions { get; set; }
 
     public string Status { get; set; } = SessionStatus.InProgress;
-    public string AccessToken { get; set; } = "";
 }
 
 public class ExamSessionQuestion
@@ -121,14 +141,37 @@ public class Admin
     public DateTime? LastLoginAtUtc { get; set; }
 }
 
-public class AdminToken
+public static class ImportStatus
+{
+    public const string Completed = "Completed";
+    public const string CompletedWithErrors = "CompletedWithErrors";
+    public const string Failed = "Failed";
+}
+
+/// <summary>One file import (students or questions) run from the admin console's Import Center.</summary>
+public class ImportBatch
 {
     public int Id { get; set; }
-    public int AdminId { get; set; }
+    public DateTime AtUtc { get; set; } = DateTime.UtcNow;
+    public string Actor { get; set; } = "";
 
-    public string Token { get; set; } = "";
+    public string EntityType { get; set; } = "";
+    public string FileName { get; set; } = "";
+    public string FileType { get; set; } = "";
+    // SHA-256 of the file, used to warn when the same file is imported twice.
+    public string FileHash { get; set; } = "";
 
-    public DateTime ExpiresAtUtc { get; set; }
+    public int TotalRows { get; set; }
+    public int InsertedRows { get; set; }
+    public int FailedRows { get; set; }
+    public int DuplicateRows { get; set; }
+    public int SkippedRows { get; set; }
+
+    public string Status { get; set; } = ImportStatus.Completed;
+    public string Message { get; set; } = "";
+
+    // JSON array of { row, status, messages } for every row that was not imported.
+    public string ErrorReport { get; set; } = "[]";
 }
 
 public class AuditLog

@@ -1,0 +1,11 @@
+﻿RollNumber,FullName,Email,Class,Department,Status
+CS2026101,Ayesha Khan,ayesha.khan@example.edu,4,Computer Science,Active
+CS2026102,Bilal Ahmed,bilal.ahmed@example.edu,4,Computer Science,Active
+SE2026103,Fatima Noor,fatima.noor@example.edu,2,Software Engineering,Active
+SE2026104,Hamza Ali,,2,Software Engineering,Active
+IT2026105,Zainab Hussain,zainab.hussain@example.edu,6,Information Technology,Active
+IT2026106,Usman Tariq,usman.tariq@example.edu,6,Information Technology,Inactive
+CS2026107,Maryam Iqbal,maryam.iqbal@example.edu,4,Computer Science,Active
+CS2026108,Ahmed Raza,ahmed.raza@example.edu,4,Computer Science,Active
+SE2026109,Hira Saleem,hira.saleem@example.edu,2,Software Engineering,Active
+IT2026110,Omar Farooq,omar.farooq@example.edu,6,Information Technology,Active

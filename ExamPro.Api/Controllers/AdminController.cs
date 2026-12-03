@@ -12,7 +12,6 @@ namespace ExamPro.Api.Controllers;
 [Route("api/admin")]
 public class AdminController(ExamDbContext db, AuditService audit) : ApiControllerBase
 {
-    private static readonly TimeSpan TokenLifetime = TimeSpan.FromHours(8);
     private const int MinPasswordLength = 8;
 
     /// <summary>True until the first administrator account has been created.</summary>
@@ -44,9 +43,10 @@ public class AdminController(ExamDbContext db, AuditService audit) : ApiControll
         await db.SaveChangesAsync();
         await tx.CommitAsync();
 
-        return Ok(await IssueTokenAsync(admin));
+        return Ok(new AdminLoginResponse(admin.Id, admin.Username));
     }
 
+    /// <summary>Checks an administrator's username and password. No token is issued.</summary>
     [HttpPost("login"), EnableRateLimiting("login")]
     public async Task<IActionResult> Login(AdminLoginRequest request)
     {
@@ -62,33 +62,16 @@ public class AdminController(ExamDbContext db, AuditService audit) : ApiControll
 
         admin.LastLoginAtUtc = DateTime.UtcNow;
         audit.Record("Admin.Login", "Signed in", admin.Username);
-
-        // Housekeeping: drop expired tokens.
-        var now = DateTime.UtcNow;
-        await db.AdminTokens.Where(t => t.ExpiresAtUtc < now).ExecuteDeleteAsync();
-
-        return Ok(await IssueTokenAsync(admin));
-    }
-
-    [HttpPost("logout"), AdminOnly]
-    public async Task<IActionResult> Logout()
-    {
-        var hash = TokenHelper.HashToken(CurrentBearerToken());
-        await db.AdminTokens.Where(t => t.Token == hash).ExecuteDeleteAsync();
-        audit.Record("Admin.Logout", "Signed out");
         await db.SaveChangesAsync();
-        return NoContent();
+
+        return Ok(new AdminLoginResponse(admin.Id, admin.Username));
     }
 
-    // Only called from [AdminOnly] actions, where the filter has already checked the header format.
-    private string CurrentBearerToken() =>
-        Request.Headers.Authorization.ToString()["Bearer ".Length..].Trim();
-
-    [HttpPost("password"), AdminOnly]
+    [HttpPost("password")]
     public async Task<IActionResult> ChangePassword(ChangePasswordRequest request)
     {
-        var identity = HttpContext.GetAdmin()!;
-        var admin = await db.Admins.FindAsync(identity.AdminId);
+        var username = Clean(request.Username);
+        var admin = await db.Admins.FirstOrDefaultAsync(a => a.Username == username);
         if (admin is null) return Fail(404, "Administrator not found.");
 
         if (!PasswordHasher.Verify(request.CurrentPassword ?? "", admin.PasswordHash))
@@ -100,24 +83,18 @@ public class AdminController(ExamDbContext db, AuditService audit) : ApiControll
         admin.PasswordHash = PasswordHasher.Hash(request.NewPassword);
         admin.PasswordSalt = null; // legacy column; the salt is embedded in PasswordHash
 
-        // Sign out every other session of this administrator; the current one stays valid.
-        var currentHash = TokenHelper.HashToken(CurrentBearerToken());
-        var revoked = await db.AdminTokens
-            .Where(t => t.AdminId == admin.Id && t.Token != currentHash)
-            .ExecuteDeleteAsync();
-
-        audit.Record("Admin.ChangePassword", $"Password changed; {revoked} other session(s) signed out");
+        audit.Record("Admin.ChangePassword", "Password changed", admin.Username);
         await db.SaveChangesAsync();
         return NoContent();
     }
 
-    [HttpGet("admins"), AdminOnly]
+    [HttpGet("admins")]
     public async Task<IEnumerable<AdminDto>> Admins() =>
         await db.Admins.OrderBy(a => a.Username)
             .Select(a => new AdminDto(a.Id, a.Username, a.IsActive, a.CreatedAtUtc, a.LastLoginAtUtc))
             .ToListAsync();
 
-    [HttpPost("admins"), AdminOnly]
+    [HttpPost("admins")]
     public async Task<IActionResult> CreateAdmin(CreateAdminRequest request)
     {
         var error = ValidateCredentials(request.Username, request.Password);
@@ -134,7 +111,7 @@ public class AdminController(ExamDbContext db, AuditService audit) : ApiControll
         return Ok(new AdminDto(admin.Id, admin.Username, admin.IsActive, admin.CreatedAtUtc, admin.LastLoginAtUtc));
     }
 
-    [HttpGet("stats"), AdminOnly]
+    [HttpGet("stats")]
     public async Task<DashboardStatsDto> Stats()
     {
         await SessionGrader.FinalizeExpiredAsync(db);
@@ -158,8 +135,8 @@ public class AdminController(ExamDbContext db, AuditService audit) : ApiControll
         return new DashboardStatsDto(
             ActiveStudents: await db.Students.CountAsync(s => s.IsActive),
             ActiveQuestions: await db.Questions.CountAsync(q => q.IsActive),
-            TotalExams: await db.Exams.CountAsync(),
-            PublishedExams: await db.Exams.CountAsync(e => e.IsPublished),
+            TotalExams: await db.Exams.CountAsync(e => e.DeletedAtUtc == null),
+            PublishedExams: await db.Exams.CountAsync(e => e.IsPublished && e.DeletedAtUtc == null),
             SessionsInProgress: await db.ExamSessions.CountAsync(s => s.Status == SessionStatus.InProgress),
             SessionsCompleted: await finished.CountAsync(),
             AveragePercentage: graded.Count == 0 ? 0 : Math.Round(graded.Average(g => g.Pct), 1),
@@ -167,21 +144,12 @@ public class AdminController(ExamDbContext db, AuditService audit) : ApiControll
             RecentResults: ResultsController.Finish(recent));
     }
 
-    [HttpGet("audit"), AdminOnly]
+    [HttpGet("audit")]
     public async Task<IEnumerable<AuditLogDto>> AuditLog([FromQuery] int take = 300) =>
         await db.AuditLogs.OrderByDescending(a => a.Id)
             .Take(Math.Clamp(take, 1, 2000))
             .Select(a => new AuditLogDto(a.Id, a.AtUtc, a.Actor, a.Action, a.Details, a.IpAddress))
             .ToListAsync();
-
-    private async Task<AdminLoginResponse> IssueTokenAsync(Admin admin)
-    {
-        var token = TokenHelper.NewToken();
-        var expires = DateTime.UtcNow.Add(TokenLifetime);
-        db.AdminTokens.Add(new AdminToken { AdminId = admin.Id, Token = TokenHelper.HashToken(token), ExpiresAtUtc = expires });
-        await db.SaveChangesAsync();
-        return new AdminLoginResponse(token, admin.Username, expires);
-    }
 
     private static string? ValidateCredentials(string? username, string? password)
     {
